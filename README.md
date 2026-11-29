@@ -1,2 +1,3 @@
-# RuneForgeAI-Minni
-Minni, conversation memory and model-routing layer
+# RuneForgeAI Minni, Conversation Memory and Model-Routing Layer
+
+
