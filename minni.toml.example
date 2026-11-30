@@ -77,3 +77,15 @@ grey_zone_low = 0.35
 grey_zone_high = 0.65
 classifier_enabled = true
 grey_zone_default = "light"
+
+# --- Tier B: the Bifrost door (M-06, READ-ONLY) ----------------------
+
+[tierb]
+# The door is closed unless an instance opens it here. When enabled,
+# env_file names the machine-local env file the live adapter sources
+# at runtime for SECOND_BRAIN_URL and its scoped READ-ONLY token
+# (SECOND_BRAIN_READ_TOKEN). The token itself never lives in this
+# file, in code, or in any log. Transport is GET-only by construction.
+enabled = false
+env_file = "/home/volmarr/.config/sillytavern-forge/second-brain.env"
+result_depth = 50  # Tier B candidates contributed pre-fusion

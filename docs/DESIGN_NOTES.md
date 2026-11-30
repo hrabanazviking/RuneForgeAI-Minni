@@ -227,3 +227,60 @@ slices themselves decided.
   merged final summary is verbose (it enumerates the recurring
   notes to ~102 before compressing) — faithful, but a future
   chores pass could compress harder.
+
+## M-06 — Tier B: the Bifrost door, wired live (read-only)
+
+- **Discovery outcome: a genuine read-only path exists and is wired.**
+  `bifrost.service` serves the ingest viewer (FastAPI) on port 8731;
+  its read surface is `GET /api/search?q=&k=&hyde=`,
+  `GET /api/chunk/{id}`, and `GET /api/overview`, gated by a scoped
+  READ-ONLY key (reads proven, writes refused upstream 403/405).
+  Live state at wiring time: 5,863 documents / 118,896 chunks.
+- **Wire format.** Search hits carry only `{id, doc_id, score, sim}`
+  — ids and rank scores, no text. Title, source path, and text live
+  in the chunk record (`doc_title`, `source`, `text`), so the
+  adapter follows each hit with one chunk fetch. The upstream
+  `score` tops out near 0.033: it is a rank signal, so Tier B joins
+  fusion by rank (RRF) and no cosine-style cutoff is ever applied.
+- **Config law.** A `[tierb]` section (`enabled`, `env_file`,
+  `result_depth`, plus `MINNI_TIERB_*` overrides) follows the M-00
+  law: the door is closed by default, `enabled` without `env_file`
+  is a `ConfigError`, and the config names only the env file's
+  PATH. The adapter sources `SECOND_BRAIN_URL` /
+  `SECOND_BRAIN_READ_TOKEN` from that file at runtime, in-process,
+  on this device only; the token never enters config, code, logs,
+  reprs, tests, or this record.
+- **Read-only by construction, three levels.** The adapter surface
+  exposes no write method; the transport issues GET only; the
+  credential itself is read-only upstream. The contract/read-only
+  battery runs the real adapter over real HTTP against a local
+  fixture server speaking the live wire format (an HTTP-layer
+  fixture, not an adapter mock) and the fixture's request log
+  proves zero non-GET requests across the whole battery.
+- **Hit shape.** `TierBHit` grew the honest fields: `chunk_id`
+  (the span — Tier B chunks have no message span, so
+  `span_start/end_msg_id` stay None), `doc_id`, `title`,
+  `source_path`, `tier='tierb'`, `source_ref='bifrost:chunk:<id>'`,
+  the upstream rank `score`, and the `rrf_score` fusion assigns.
+- **Fusion.** Retrieval builds the live adapter from config when
+  `[tierb] enabled` (an explicitly passed adapter still wins), and
+  Tier B keys (`('tierb', chunk_id)`) enter the same RRF fusion as
+  the FTS and embedding signals; fused Tier B hits land in
+  `tierb_hits` in fused order with their `rrf_score` set, and the
+  assembly block renders them with tier, chunk id, title, and
+  source path.
+- **Honest absence.** A missing/unreadable env file, a stopped
+  port, an upstream error, or a malformed answer flips the adapter
+  to `available=False` with the reason in `status`; `search`
+  returns no hits and never raises into a turn, retrieval reports
+  that status verbatim in its metadata, and the Tier S/M signals
+  answer alone (proven live against a scratch config pointing at
+  a nonexistent env file, and in the battery against a dead port).
+- **Proof (real, 2026-11-29).** Fused query "Heathen Third Path"
+  through the live adapter + real `nomic-embed-text` embeddings:
+  signals `[embeddings, tierb]`, `degraded=False`, top Tier B hit
+  chunk 59415, title `gh-0293cd75e5-d4fd1e5f.md`, source
+  `/home/volmarr/ai/ingest/inbox/gh-0293cd75e5-d4fd1e5f.md`,
+  upstream score 0.03252247488101533 — the same top hit the
+  coordinator's scouting recorded. Fixture battery 13 tests;
+  full suite 91 passed.

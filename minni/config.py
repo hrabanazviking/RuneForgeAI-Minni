@@ -22,7 +22,9 @@ Environment overrides (applied after the file, always win):
   MINNI_RETRIEVAL_FUSED_CHUNKS, MINNI_RETRIEVAL_FUSED_SUMMARIES,
   MINNI_ROUTER_LIGHT_CONTEXT_BUDGET_TOKENS,
   MINNI_ROUTER_GREY_ZONE_LOW, MINNI_ROUTER_GREY_ZONE_HIGH,
-  MINNI_ROUTER_CLASSIFIER_ENABLED, MINNI_ROUTER_GREY_ZONE_DEFAULT.
+  MINNI_ROUTER_CLASSIFIER_ENABLED, MINNI_ROUTER_GREY_ZONE_DEFAULT,
+  MINNI_TIERB_ENABLED, MINNI_TIERB_ENV_FILE,
+  MINNI_TIERB_RESULT_DEPTH.
 
 Required (no defaults exist, by design): ``tiers.light.endpoint``,
 ``tiers.light.model``, ``tiers.heavy.endpoint``, ``tiers.heavy.model``,
@@ -101,6 +103,24 @@ class RouterConfig:
 
 
 @dataclass(frozen=True)
+class TierBConfig:
+    """Tier B door (M-06): the read-only Bifröst adapter's config.
+
+    ``enabled`` defaults to False — the door is closed unless an
+    instance opens it. When enabled, ``env_file`` is required: it
+    names the machine-local env file the live adapter sources at
+    runtime for the Bifröst base URL and its scoped READ-ONLY token
+    (keys SECOND_BRAIN_URL / SECOND_BRAIN_READ_TOKEN). The token
+    itself never lives in Minni config, code, or logs. ``result_depth``
+    caps how many Tier B hits one search may contribute pre-fusion.
+    """
+
+    enabled: bool = False
+    env_file: str = ""
+    result_depth: int = 50
+
+
+@dataclass(frozen=True)
 class Config:
     """The fully resolved, validated configuration for one instance."""
 
@@ -111,6 +131,7 @@ class Config:
     chores: ChoresConfig = field(default_factory=ChoresConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
     router: RouterConfig = field(default_factory=RouterConfig)
+    tierb: TierBConfig = field(default_factory=TierBConfig)
     source_path: Optional[str] = None
 
     def tier_table(self) -> dict[str, dict[str, str]]:
@@ -288,9 +309,11 @@ def load_config(path: Optional[str] = None,
     chores_raw = raw.get("chores", {})
     retrieval_raw = raw.get("retrieval", {})
     router_raw = raw.get("router", {})
+    tierb_raw = raw.get("tierb", {})
     for name, table in (("chores", chores_raw),
                         ("retrieval", retrieval_raw),
-                        ("router", router_raw)):
+                        ("router", router_raw),
+                        ("tierb", tierb_raw)):
         if not isinstance(table, dict):
             raise ConfigError(f"config: [{name}] must be a TOML table")
 
@@ -393,9 +416,33 @@ def load_config(path: Optional[str] = None,
             f"{router.grey_zone_low}..{router.grey_zone_high}"
         )
 
+    tierb_enabled_raw = tierb_raw.get("enabled", TierBConfig.enabled)
+    if not isinstance(tierb_enabled_raw, bool):
+        raise ConfigError(
+            "config: 'tierb.enabled' must be a boolean, "
+            f"got {tierb_enabled_raw!r}")
+    tierb_env_file = _env_str(
+        env, "MINNI_TIERB_ENV_FILE",
+        str(tierb_raw.get("env_file", TierBConfig.env_file)))
+    tierb = TierBConfig(
+        enabled=_env_bool(env, "MINNI_TIERB_ENABLED", tierb_enabled_raw),
+        env_file=tierb_env_file,
+        result_depth=_env_int(
+            env, "MINNI_TIERB_RESULT_DEPTH",
+            _opt_int(tierb_raw, "result_depth",
+                     TierBConfig.result_depth, "tierb")),
+    )
+    if tierb.enabled and not tierb.env_file.strip():
+        raise ConfigError(
+            "config: 'tierb.env_file' is required when tierb.enabled "
+            "is true — it names the machine-local env file holding "
+            "SECOND_BRAIN_URL and the scoped read-only "
+            "SECOND_BRAIN_READ_TOKEN; the token never lives in "
+            "Minni config itself")
     config = Config(light=light, heavy=heavy, embeddings=embeddings,
                     store=store, chores=chores, retrieval=retrieval,
-                    router=router, source_path=str(cfg_path))
+                    router=router, tierb=tierb,
+                    source_path=str(cfg_path))
     logger.debug("loaded config from %s: %s", cfg_path,
                  config.tier_table())
     return config

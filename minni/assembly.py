@@ -145,7 +145,11 @@ def _retrieval_body(result) -> str:
             f"{hit.conversation_id} span seqs {hit.span_start_seq}-"
             f"{hit.span_end_seq}] {hit.text}")
     for hit in result.tierb_hits:
-        lines.append(f"- [Tier B {hit.source_ref}] {hit.text}")
+        lines.append(
+            f"- [tier={getattr(hit, 'tier', 'tierb')} "
+            f"{hit.source_ref} chunk={hit.chunk_id} "
+            f"title={hit.title!r} source={hit.source_path!r}] "
+            f"{hit.text}")
     if not lines:
         lines.append("(no retrieval hits)")
     meta = result.metadata()

@@ -17,10 +17,13 @@ query embedding itself.
 
 Degraded mode is explicit: if the embedding endpoint is down (or no
 vectors are stored), retrieval falls back to FTS-only and the result
-metadata says ``degraded: True`` with the reason. Tier B is a seam
-here: the full door lands in M-06; until an adapter is wired, the
-:class:`NullTierBAdapter` reports itself absent and contributes
-nothing — honestly, in the metadata.
+metadata says ``degraded: True`` with the reason. Tier B (M-06) is
+the third signal: when config enables it, the live read-only
+Bifrost adapter is built from config and its hits enter the same
+RRF fusion, labelled ``tierb`` with their source refs; when it is
+not wired — or the vault is unreachable — the
+:class:`NullTierBAdapter` / the live adapter's own status reports
+that honestly in the metadata and the local signals answer alone.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from typing import Hashable, Mapping, Optional, Protocol, Sequence
 from minni.client import ClientError, OpenAIClient
 from minni.config import Config
 from minni.store import Chunk, Message, Store, Summary
-from minni.tierb import TierBHit
+from minni.tierb import TierBHit, build_tierb_adapter
 
 logger = logging.getLogger("minni.retrieval")
 
@@ -127,6 +130,8 @@ class TierBSearchAdapter(Protocol):
     """What retrieval needs from a Tier B adapter (full door: M-06)."""
 
     available: bool
+    name: str
+    status: str
 
     def search(self, query: str, depth: int) -> Sequence[TierBHit]:
         ...
@@ -143,6 +148,7 @@ class NullTierBAdapter:
 
     available: bool = False
     name: str = "null"
+    status: str = "absent (null adapter)"
 
     def search(self, query: str, depth: int) -> list[TierBHit]:
         return []
@@ -256,7 +262,13 @@ class Retriever:
         self.config = config
         self.embed_client: EmbedClient = embed_client or OpenAIClient(
             config.embeddings.endpoint, config.embeddings.model)
-        self.tierb: TierBSearchAdapter = tierb_adapter or NullTierBAdapter()
+        if tierb_adapter is not None:
+            self.tierb: TierBSearchAdapter = tierb_adapter
+        elif getattr(config, "tierb", None) is not None and config.tierb.enabled:
+            # M-06: a live door opens only through config.
+            self.tierb = build_tierb_adapter(config)  # type: ignore[assignment]
+        else:
+            self.tierb = NullTierBAdapter()
         self._summary_cache: dict[int, Summary] = {}
 
     # -- indexing (a chore: between turns, never in the query path) --
@@ -452,20 +464,58 @@ class Retriever:
             result.degraded_reason = (
                 degraded_reason or "embedding signal unavailable")
 
-        # Signal 3: Tier B through its adapter (seam; M-06 wires live).
+        # Signal 3: Tier B through its adapter (M-06: live door).
+        # Rank-based only: upstream scores top out near 0.033, so no
+        # cosine-style cutoff is ever applied to this signal. A dead
+        # or absent Tier B never escapes into the turn: the search
+        # is wrapped, the status is reported honestly, and the local
+        # signals answer alone.
         tierb_ranked: list[TierBHit] = []
+        tierb_depth = depth
+        tierb_cfg = getattr(self.config, "tierb", None)
+        if tierb_cfg is not None and getattr(tierb_cfg, "enabled", False):
+            tierb_depth = min(depth, tierb_cfg.result_depth)
         if getattr(self.tierb, "available", False):
-            result.tierb_status = "wired"
-            tierb_ranked = list(self.tierb.search(query, depth))
+            try:
+                tierb_ranked = list(self.tierb.search(query, tierb_depth))
+            except Exception as exc:  # an adapter fault is metadata, not a turn failure
+                logger.warning("Tier B search failed for %r: %s", query, exc)
+                tierb_ranked = []
+                result.tierb_status = f"unavailable: {exc}"
+            else:
+                result.tierb_status = str(
+                    getattr(self.tierb, "status", "wired") or "wired")
             result.signals.append("tierb")
         else:
-            result.tierb_status = "absent (null adapter)"
+            result.tierb_status = str(
+                getattr(self.tierb, "status", "")
+                or "absent (null adapter)")
 
-        fused = rrf_fuse({name: list(ids) for name, ids in
-                          rankings.items()}, k=cfg.rrf_k)
+        # Tier B participates in the same RRF fusion as a third
+        # signal, keyed by its chunk citation so it can never
+        # collide with a local chunk id. Its fused order (and the
+        # rrf_score recorded on each hit) comes from this fusion;
+        # the hits themselves stay in tierb_hits, labelled tierb.
+        tierb_keys: list[tuple[str, int]] = [
+            ("tierb", h.chunk_id if h.chunk_id is not None else -i)
+            for i, h in enumerate(tierb_ranked)]
+        tierb_by_key: dict[tuple[str, int], TierBHit] = dict(
+            zip(tierb_keys, tierb_ranked))
+        all_rankings: dict[str, list] = {
+            name: list(ids) for name, ids in rankings.items()}
+        if tierb_keys:
+            all_rankings["tierb"] = list(tierb_keys)
+        fused = rrf_fuse(all_rankings, k=cfg.rrf_k)
+        fused_tierb: list[TierBHit] = []
         chunk_hits: list[RetrievalHit] = []
         summary_hits: list[SummaryHit] = []
         for hit in fused:
+            if isinstance(hit.item, tuple):
+                base = tierb_by_key.get(hit.item)  # type: ignore[arg-type]
+                if base is not None and len(fused_tierb) < cfg.fused_chunks:
+                    import dataclasses as _dc
+                    fused_tierb.append(_dc.replace(base, rrf_score=hit.score))
+                continue
             chunk = self.store.get_chunk(int(hit.item))
             s_start, s_end, seq_start, seq_end = self._span_of(chunk)
             summary = (self._summary(chunk.source_id)
@@ -495,6 +545,6 @@ class Retriever:
                 break
         result.chunks = chunk_hits
         result.summaries = summary_hits
-        result.tierb_hits = tierb_ranked[:cfg.fused_chunks]
+        result.tierb_hits = fused_tierb
         result.latency_ms = (time.perf_counter() - started) * 1000.0
         return result
