@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Sequence
 
 logger = logging.getLogger("minni.store")
 
@@ -522,6 +522,12 @@ class Store:
             (scope, str(scope_id))).fetchall()
         return [self._to_working(row) for row in rows]
 
+    def list_all_working(self) -> list[WorkingItem]:
+        """Every blackboard entry in the store (indexing reads this)."""
+        rows = self._conn.execute(
+            "SELECT * FROM working_state ORDER BY id").fetchall()
+        return [self._to_working(row) for row in rows]
+
     def promote_working(self, key: str, conversation_id: int,
                         instance_id: str) -> WorkingItem:
         """The defined promotion path: copy a conversation-scope entry
@@ -639,3 +645,138 @@ class Store:
             rule_fired=r["rule_fired"], reason=r["reason"],
             assembled_tokens=r["assembled_tokens"],
             created_at=r["created_at"]) for r in rows]
+
+    # -- retrieval index (chunks / FTS5 / embeddings; built by M-03) ---
+
+    def add_chunk(self, source_kind: str, source_id: int,
+                  conversation_id: Optional[int],
+                  text: str) -> "Chunk":
+        """Add one index chunk and its FTS5 entry (one transaction)."""
+        with self._write_txn():
+            cursor = self._conn.execute(
+                "INSERT INTO chunks"
+                "(source_kind, source_id, conversation_id, text, "
+                "created_at) VALUES (?, ?, ?, ?, ?)",
+                (source_kind, source_id, conversation_id, text,
+                 _now()))
+            chunk_id = int(cursor.lastrowid)
+            self._conn.execute(
+                "INSERT INTO chunks_fts(rowid, text) VALUES (?, ?)",
+                (chunk_id, text))
+        return self.get_chunk(chunk_id)
+
+    def get_chunk(self, chunk_id: int) -> "Chunk":
+        row = self._conn.execute(
+            "SELECT * FROM chunks WHERE id = ?", (chunk_id,)).fetchone()
+        if row is None:
+            raise StoreError(f"no chunk with id {chunk_id}")
+        return Chunk(id=row["id"], source_kind=row["source_kind"],
+                     source_id=row["source_id"],
+                     conversation_id=row["conversation_id"],
+                     text=row["text"], created_at=row["created_at"])
+
+    def list_chunks(self, conversation_id: Optional[int] = None,
+                    source_kind: Optional[str] = None) -> list["Chunk"]:
+        sql = "SELECT * FROM chunks"
+        clauses, params = [], []
+        if conversation_id is not None:
+            clauses.append("conversation_id = ?")
+            params.append(conversation_id)
+        if source_kind is not None:
+            clauses.append("source_kind = ?")
+            params.append(source_kind)
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY id"
+        rows = self._conn.execute(sql, params).fetchall()
+        return [Chunk(id=r["id"], source_kind=r["source_kind"],
+                      source_id=r["source_id"],
+                      conversation_id=r["conversation_id"],
+                      text=r["text"], created_at=r["created_at"])
+                for r in rows]
+
+    def delete_chunks_for(self, source_kind: str,
+                          source_id: int) -> int:
+        """Remove a source's chunks (+FTS entries, +embeddings).
+
+        Used by the indexer so re-indexing a source is idempotent.
+        The full log itself is never touched — only the index.
+        """
+        rows = self._conn.execute(
+            "SELECT id, text FROM chunks WHERE source_kind = ? "
+            "AND source_id = ?", (source_kind, source_id)).fetchall()
+        with self._write_txn():
+            for row in rows:
+                self._conn.execute(
+                    "INSERT INTO chunks_fts(chunks_fts, rowid, text) "
+                    "VALUES ('delete', ?, ?)",
+                    (row["id"], row["text"]))
+                self._conn.execute(
+                    "DELETE FROM embeddings WHERE chunk_id = ?",
+                    (row["id"],))
+                self._conn.execute(
+                    "DELETE FROM chunks WHERE id = ?", (row["id"],))
+        return len(rows)
+
+    def fts_search(self, match_query: str,
+                   depth: int) -> list[tuple[int, float]]:
+        """FTS5 search: [(chunk_id, bm25_rank)] best-first."""
+        rows = self._conn.execute(
+            "SELECT rowid AS cid, rank FROM chunks_fts "
+            "WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?",
+            (match_query, depth)).fetchall()
+        return [(int(r["cid"]), float(r["rank"])) for r in rows]
+
+    def set_embedding(self, chunk_id: int, model_name: str,
+                      vector: Sequence[float]) -> None:
+        """Store one chunk's embedding vector (float32 blob)."""
+        import struct as _struct
+        blob = _struct.pack(f"<{len(vector)}f", *vector)
+        with self._write_txn():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO embeddings"
+                "(chunk_id, model_name, dim, vector_blob) "
+                "VALUES (?, ?, ?, ?)",
+                (chunk_id, model_name, len(vector), blob))
+
+    def get_embeddings(self, model_name: Optional[str] = None
+                       ) -> dict[int, list[float]]:
+        """All stored vectors: {chunk_id: [floats]}."""
+        import struct as _struct
+        if model_name is None:
+            rows = self._conn.execute(
+                "SELECT chunk_id, dim, vector_blob FROM embeddings"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT chunk_id, dim, vector_blob FROM embeddings "
+                "WHERE model_name = ?", (model_name,)).fetchall()
+        out: dict[int, list[float]] = {}
+        for row in rows:
+            out[int(row["chunk_id"])] = list(_struct.unpack(
+                f"<{int(row['dim'])}f", row["vector_blob"]))
+        return out
+
+    def chunks_without_embeddings(self, model_name: str) -> list["Chunk"]:
+        rows = self._conn.execute(
+            "SELECT c.* FROM chunks c LEFT JOIN embeddings e "
+            "ON e.chunk_id = c.id AND e.model_name = ? "
+            "WHERE e.chunk_id IS NULL ORDER BY c.id",
+            (model_name,)).fetchall()
+        return [Chunk(id=r["id"], source_kind=r["source_kind"],
+                      source_id=r["source_id"],
+                      conversation_id=r["conversation_id"],
+                      text=r["text"], created_at=r["created_at"])
+                for r in rows]
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """One retrieval-index chunk over a log span or a summary."""
+
+    id: int
+    source_kind: str
+    source_id: int
+    conversation_id: Optional[int]
+    text: str
+    created_at: str

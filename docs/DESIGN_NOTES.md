@@ -97,3 +97,42 @@ slices themselves decided.
   near-miss on the first run: the model capitalised the second
   decision at a sentence start; the planted phrases were re-planted
   sentence-initial and the rerun passed all checks verbatim.
+
+## M-03 — Retrieval: FTS, embeddings, one fused ranking
+
+- **Chunking.** Span-preserving by construction: a message becomes
+  one or more chunks (<=1000 chars, split on sentence seams) that all
+  name that message as their span; a summary's chunks inherit the
+  summary's own span; Tier S blackboard entries index as `working`
+  chunks. No schema change was needed — the store gained a chunk API
+  (`add_chunk`/`list_chunks`/`delete_chunks_for`/`fts_search`/
+  `set_embedding`/`get_embeddings`, all transactional, FTS5 kept in
+  step) plus `list_all_working` for the indexer.
+- **Indexing is a chore.** `Retriever.index_all`/`index_pending`
+  (re)build chunks between turns and embed whatever lacks a vector
+  for the config model, in batches of 32. Re-indexing a source
+  replaces its chunks, so indexing is idempotent (battery-proven).
+  The query path never indexes; it only embeds the query itself.
+- **Fusion.** Per-signal top-50 (FTS5 phrase query with an
+  any-token fallback; in-process cosine over stored float32 vectors;
+  Tier B when wired), RRF k=60, fused top-8 chunks + top-3 Tier M
+  (final) summaries, each hit carrying message-id and seq spans that
+  resolve into the raw log.
+- **Degraded mode.** Embedding endpoint down (or no vectors stored)
+  => FTS-only results with `degraded: True` and the reason in the
+  result metadata (battery-proven with a dead endpoint).
+- **Tier B seam.** Retrieval consumes a `TierBSearchAdapter`
+  protocol; the shipped `NullTierBAdapter` has `available = False`,
+  returns nothing, and every result's metadata states
+  `tierb: absent (null adapter)`. The real door is M-06.
+- **Proof (real endpoints, 2026-11-29).** 3 scripted conversations
+  (sailing/baking/astronomy) + a 4th (tools) planting the exact
+  phrase "the blue anvil is stored in the east shed"; the sailing
+  conversation was closed with a real `gemma4viking4b` final
+  summary. Index: 14 chunks, 14 embeddings (nomic-embed-text),
+  0 errors. Verbatim query => planted span is the top hit;
+  paraphrase "where is the blue anvil kept" => planted span ranked
+  #1 (in fused top-3 as required); closed-topic query => the Tier M
+  summary surfaced with span seqs 1-4 resolving into the raw log.
+  Fused-query latency (incl. the query embedding call): verbatim
+  114.4 ms, paraphrase 93.8 ms, closed-topic 92.0 ms.
