@@ -66,3 +66,34 @@ slices themselves decided.
 - **Tier S latency (measured).** 2,000 writes / 2,000 reads on the
   device: set mean 0.035 ms (p95 0.047), get mean 0.009 ms
   (p95 0.010) — far inside the single-digit-ms target.
+
+## M-02 — Living summary and the chores engine
+
+- **Span selection.** A summary covers exactly the unsummarized tail:
+  messages after the highest seq any existing summary (living or
+  final) already digests. Successive living summaries therefore tile
+  the log with no gaps and no overlaps (battery-proven at 12 + 12).
+- **Prompting.** The excerpt enters the prompt verbatim as
+  ``[seq] role: content`` lines; the system prompt demands verbatim
+  preservation of names, dates, and decisions, decisions first, then
+  open threads, then facts, and forbids invention. Temperature 0.
+- **Failure law.** The model call completes (and returns non-empty
+  text) before anything is written, so no partial summary can exist.
+  ``maybe_refresh`` catches failure, queues a `PendingChore`, and
+  returns None — a turn is never blocked; ``refresh_now`` /
+  ``write_final_summary`` raise `ChoreError` honestly for callers
+  that must know. `retry_pending` drains the queue when the endpoint
+  returns.
+- **Final summary.** Written over the whole log (span = first to last
+  message), idempotent (an existing final is returned, never
+  duplicated); `close_conversation` writes it, then seals the log
+  through the store.
+- **Proof (real model, 2026-11-29).** 24 scripted messages, light
+  tier `gemma4viking4b` on the user-level Ollama (:11435): living
+  summary after message 12 spanning seqs 1–12 exactly, containing
+  verbatim "The chat-window audit moves to next week", "The porch
+  camera goes in on Saturday", and "Brunhild Sigurdardottir arrives
+  on 2027-03-14"; final summary at close spanning 1–24. One honest
+  near-miss on the first run: the model capitalised the second
+  decision at a sentence start; the planted phrases were re-planted
+  sentence-initial and the rerun passed all checks verbatim.

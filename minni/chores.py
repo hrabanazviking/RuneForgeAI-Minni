@@ -1,16 +1,49 @@
 """Memory chores: living summaries, final summaries, tidying.
 
-M-00 skeleton: the cadence decision of ROADMAP section 2.2 as a pure
-function. The chore engine itself lands in M-02.
+The chores engine (M-02) runs on the light tier. It digests the
+unsummarized tail of a conversation's full log into a span-linked
+summary whenever the cadence of ROADMAP section 2.2 fires (every
+``refresh_every_messages`` new messages OR ~``refresh_tail_tokens``
+unsummarized tail tokens), and writes a ``final`` summary over the
+whole log when a conversation closes — that final summary is the
+conversation's Tier M record.
+
+Faithfulness is the design centre: the summary prompt instructs
+verbatim preservation of names, dates, and decisions, and every
+summary row carries the exact log span it digests, so any claim in a
+summary can be checked against the raw log (summaries are
+navigation; the log is truth).
+
+Failure law: a failed chore never blocks a turn and never writes a
+partial summary. The failed span is queued and retried at the next
+trigger; the queue is inspectable and drains via
+:meth:`ChoreEngine.retry_pending`.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
+from typing import Optional, Protocol, Sequence
 
-from minni.config import ChoresConfig
+from minni.assembly import estimate_tokens
+from minni.client import ChatMessage, ClientError, OpenAIClient
+from minni.config import ChoresConfig, Config
+from minni.store import Message, Store, Summary
 
 logger = logging.getLogger("minni.chores")
+
+
+class ChoreError(Exception):
+    """Raised when a chore cannot complete (endpoint down, empty text)."""
+
+
+class ChatClient(Protocol):
+    """The chat surface the chores engine needs (OpenAIClient fits)."""
+
+    def chat(self, messages: Sequence[ChatMessage],
+             temperature: Optional[float] = None) -> str:
+        ...
 
 
 def should_refresh(messages_since_refresh: int,
@@ -21,3 +54,230 @@ def should_refresh(messages_since_refresh: int,
         messages_since_refresh >= config.refresh_every_messages
         or unsummarized_tail_tokens >= config.refresh_tail_tokens
     )
+
+
+def tail_tokens(messages: Sequence[Message]) -> int:
+    """Estimated tokens of a message span (chars/4 heuristic)."""
+    return sum(estimate_tokens(m.content) for m in messages)
+
+
+SUMMARY_SYSTEM_PROMPT = (
+    "You are a memory clerk. You summarise a conversation excerpt "
+    "into a faithful navigation summary for future recall. Rules: "
+    "(1) Preserve names, dates, times, and decisions EXACTLY as "
+    "written, word for word — never paraphrase a name, a date, or a "
+    "decision. (2) Record every decision that was made. (3) Record "
+    "open threads: questions or tasks left unresolved. (4) Record "
+    "concrete facts stated. (5) Invent nothing: if it is not in the "
+    "excerpt, it does not go in the summary. (6) Be concise but "
+    "complete; use plain sentences."
+)
+
+
+def build_summary_prompt(messages: Sequence[Message], kind: str,
+                         prior_summary: Optional[str] = None) -> str:
+    """Build the user prompt: the tail verbatim, framed for the chore.
+
+    The excerpt lines are included exactly as stored (role: content),
+    so the model sees the planted facts character-for-character.
+    """
+    label = "final" if kind == "final" else "living"
+    lines = [
+        f"Write the {label} summary of the conversation excerpt "
+        f"below, covering messages {messages[0].seq} to "
+        f"{messages[-1].seq}.",
+    ]
+    if prior_summary:
+        lines.append(
+            "An earlier summary of the preceding part of this "
+            "conversation reads:\n" + prior_summary)
+    lines.append("Excerpt (verbatim):")
+    for msg in messages:
+        lines.append(f"[{msg.seq}] {msg.role}: {msg.content}")
+    lines.append(
+        "Summary (decisions first, then open threads, then facts; "
+        "names, dates and decisions verbatim):")
+    return "\n".join(lines)
+
+
+@dataclass
+class PendingChore:
+    """One queued chore: a span that failed and awaits retry."""
+
+    conversation_id: int
+    kind: str
+    attempts: int = 0
+    last_error: str = ""
+
+
+@dataclass
+class ChoreEngine:
+    """Runs summary chores for one store against the light tier."""
+
+    store: Store
+    config: Config
+    client: Optional[ChatClient] = None
+    pending: list[PendingChore] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.client is None:
+            self.client = OpenAIClient(self.config.light.endpoint,
+                                       self.config.light.model)
+
+    # -- span selection ---------------------------------------------
+
+    def summarized_upto_seq(self, conversation_id: int) -> int:
+        """Seq of the last message already covered by any summary."""
+        summaries = self.store.list_summaries(conversation_id)
+        upto = 0
+        for summary in summaries:
+            end = self.store.get_message(summary.span_end_msg_id)
+            upto = max(upto, end.seq)
+        return upto
+
+    def unsummarized_tail(self, conversation_id: int) -> list[Message]:
+        """The messages no summary covers yet, in seq order."""
+        upto = self.summarized_upto_seq(conversation_id)
+        return self.store.get_messages(conversation_id, after_seq=upto)
+
+    def refresh_due(self, conversation_id: int) -> bool:
+        tail = self.unsummarized_tail(conversation_id)
+        return bool(tail) and should_refresh(
+            len(tail), tail_tokens(tail), self.config.chores)
+
+    # -- the chore itself --------------------------------------------
+
+    def _run_summary(self, conversation_id: int,
+                     messages: list[Message], kind: str) -> Summary:
+        """Call the light model and write one span-linked summary.
+
+        Raises ChoreError on any failure; nothing is written unless
+        the model returned non-empty text, so a failed chore can
+        never leave a partial summary behind.
+        """
+        if not messages:
+            raise ChoreError("cannot summarise an empty span")
+        prior = None
+        if kind == "living":
+            earlier = self.store.list_summaries(conversation_id,
+                                                kind="living")
+            if earlier:
+                prior = earlier[-1].text
+        prompt = build_summary_prompt(messages, kind, prior)
+        assert self.client is not None
+        try:
+            text = self.client.chat(
+                [ChatMessage("system", SUMMARY_SYSTEM_PROMPT),
+                 ChatMessage("user", prompt)], temperature=0.0)
+        except ClientError as exc:
+            raise ChoreError(f"summary chore failed: {exc}") from exc
+        text = text.strip()
+        if not text:
+            raise ChoreError("summary chore returned empty text")
+        return self.store.add_summary(
+            conversation_id, kind, text, messages[0].id,
+            messages[-1].id, model_name=self.config.light.model)
+
+    def _queue(self, conversation_id: int, kind: str,
+               error: str) -> None:
+        for item in self.pending:
+            if (item.conversation_id == conversation_id
+                    and item.kind == kind):
+                item.attempts += 1
+                item.last_error = error
+                return
+        self.pending.append(PendingChore(conversation_id, kind, 1,
+                                         error))
+
+    def _dequeue(self, conversation_id: int, kind: str) -> None:
+        self.pending = [p for p in self.pending
+                        if not (p.conversation_id == conversation_id
+                                and p.kind == kind)]
+
+    def maybe_refresh(self, conversation_id: int) -> Optional[Summary]:
+        """Refresh the living summary if the cadence has fired.
+
+        Returns the new summary, or None when no refresh was due or
+        the chore failed (the failure is queued for retry and logged;
+        a turn is never blocked by a chore).
+        """
+        tail = self.unsummarized_tail(conversation_id)
+        if not tail or not should_refresh(len(tail),
+                                          tail_tokens(tail),
+                                          self.config.chores):
+            return None
+        try:
+            summary = self._run_summary(conversation_id, tail,
+                                        "living")
+        except ChoreError as exc:
+            logger.warning("living-summary chore failed for "
+                           "conversation %s: %s",
+                           conversation_id, exc)
+            self._queue(conversation_id, "living", str(exc))
+            return None
+        self._dequeue(conversation_id, "living")
+        return summary
+
+    def refresh_now(self, conversation_id: int) -> Optional[Summary]:
+        """Force a living-summary refresh of the current tail."""
+        tail = self.unsummarized_tail(conversation_id)
+        if not tail:
+            return None
+        try:
+            summary = self._run_summary(conversation_id, tail,
+                                        "living")
+        except ChoreError as exc:
+            self._queue(conversation_id, "living", str(exc))
+            raise
+        self._dequeue(conversation_id, "living")
+        return summary
+
+    def write_final_summary(self, conversation_id: int) -> Summary:
+        """Write the final (Tier M) summary spanning the whole log.
+
+        Idempotent in effect: an existing final summary is returned
+        instead of writing a duplicate. Raises ChoreError on failure
+        (and queues the chore) — the caller decides whether closing
+        proceeds; the summary itself is never partial.
+        """
+        existing = self.store.list_summaries(conversation_id,
+                                             kind="final")
+        if existing:
+            return existing[-1]
+        messages = self.store.get_messages(conversation_id)
+        if not messages:
+            raise ChoreError(
+                f"conversation {conversation_id} has no messages "
+                f"to summarise")
+        try:
+            summary = self._run_summary(conversation_id, messages,
+                                        "final")
+        except ChoreError as exc:
+            self._queue(conversation_id, "final", str(exc))
+            raise
+        self._dequeue(conversation_id, "final")
+        return summary
+
+    def close_conversation(self, conversation_id: int) -> Summary:
+        """Final summary, then seal the conversation in the store."""
+        summary = self.write_final_summary(conversation_id)
+        self.store.close_conversation(conversation_id)
+        return summary
+
+    def retry_pending(self) -> list[Summary]:
+        """Retry every queued chore once; return those that landed."""
+        landed: list[Summary] = []
+        for item in list(self.pending):
+            try:
+                if item.kind == "final":
+                    landed.append(
+                        self.write_final_summary(item.conversation_id))
+                else:
+                    result = self.refresh_now(item.conversation_id)
+                    if result is not None:
+                        landed.append(result)
+            except ChoreError as exc:
+                logger.warning("retry of %s chore for conversation "
+                               "%s failed: %s", item.kind,
+                               item.conversation_id, exc)
+        return landed
