@@ -405,3 +405,176 @@ slices themselves decided.
   weights blob with `num_ctx 65536` (verified live: runner at
   `-c 65536`, 4,220 MiB VRAM of 6,144). Her `minni.toml` names
   the variant and says why, in the open.
+
+## M-09 — Documentation and close
+
+- **The two documents.** `docs/CONFIGURATION.md` (16,069 bytes):
+  the instance file layout and config search order; every section
+  and key — `[tiers.light]`, `[tiers.heavy]`, `[embeddings]`,
+  `[store]`, `[chores]`, `[retrieval]`, `[router]`, `[tierb]` —
+  with meaning, type, required/default status, and the ROADMAP
+  section 2 house defaults as amended (light
+  `gemma4-e4b-heretic` on the user-level Ollama :11435/v1,
+  fallback `gemma4viking4b`, heavy the Gufo 26B heretic,
+  embeddings `nomic-embed-text`, cadence 12 messages / ~6000 tail
+  tokens / digest 5, retrieval 50 / k=60 / 8+3); all 23 `MINNI_*`
+  environment overrides plus `MINNI_CONFIG`; the config law (no
+  code defaults for endpoints — a missing key is a named
+  `ConfigError`); Tier B's env-file pattern (config names a PATH,
+  the secret is sourced in-process at runtime, never copied into
+  Minni files); and the light-model serving note (the base
+  registration's `num_ctx 16384` cannot hold a large host view;
+  the same-weights `gemma4-e4b-heretic-64k` variant,
+  `PARAMETER num_ctx 65536` via `ollama create`, with the exact
+  command shape, the matching `OLLAMA_CONTEXT_LENGTH=65536`
+  serve setting, and a history-guard budget sized to the
+  deployment — 49152 for Vedis's ~25k-token identity view).
+  `docs/HOST_INTEGRATION.md` (15,908 bytes): the host API
+  contract (`open_conversation` / `take_turn` / `record_turn` /
+  `close_conversation` / `wakeup_digest` / blackboard
+  passthrough — arguments, return shapes, failure semantics:
+  honest errors, queued chores, degraded retrieval labels); the
+  routing guarantees (no tools on light, sticky tasks, user pin
+  wins, history guard, every decision logged, no silent
+  fallback, no compaction); the proxy road (per-turn behaviour,
+  auxiliary-call passthrough, streaming relay with SSE
+  heartbeat, tools only on heavy) with the Hermes ladder summary
+  — the MemoryProvider ABC covers recall/write-back only and no
+  plugin surface selects a model per turn, so the proxy, not a
+  plugin, carries per-turn routing — pointing at
+  `integrations/hermes/INSTALL.md` as the worked example; and
+  the enable/disable discipline (never leave a host pointing at
+  a proxy that is not running; at rest, the flip is OFF). A
+  `docs/TIER_B.md` was not written as a third document: Tier B's
+  door, read-only enforcement, and live-wiring state are covered
+  in CONFIGURATION.md section 2/7 and the M-06 entry above, and
+  the slice as commissioned named two documents.
+- **Gate walkthrough (real, 2026-11-29).** From
+  CONFIGURATION.md alone, a scratch instance was stood up in a
+  fresh directory (`/tmp/minni-m09-walk`): config written by
+  following the document (house defaults; Tier B closed), tier
+  table verified with the document's own check snippet, then the
+  host API driven through a full cycle against the real
+  endpoints (user-Ollama window opened for the light tier per
+  the document's serve command and closed after: bracket-pattern
+  `pkill -f 'ollama serv[e]'`, :11435 verified closed, the
+  system :11434 serve verified still answering and untouched).
+  Planted fact: "The copper kettle is stored in the west
+  boathouse." Turn 1 routed light (`tier=light`,
+  rule=`default`, assembled 103 tokens) and the light model's
+  reply recorded the fact verbatim; turn 2 (a build ask) routed
+  heavy (`tier=heavy`, rule=`cognitive_load`, score 0.70,
+  assembled 245 tokens) — both rows read back from the store's
+  routing log. `close_conversation` wrote the final summary
+  containing the planted fact verbatim; a NEW conversation's
+  `wakeup_digest` (1 entry) carried that summary with the fact
+  verbatim. **No doc gaps were found:** no step needed knowledge
+  the document does not carry. (The one friction was in the
+  walkthrough script itself — the chat client takes
+  `ChatMessage` objects, not dicts; that is host-API usage from
+  the code, not configuration knowledge, and
+  HOST_INTEGRATION.md's contract is about the Host surface.)
+- **Final full-suite run (the close run, ROADMAP section 90's
+  note / section 3): 107 passed in one run on the final tree**
+  (the M-08 count held; M-09 adds no code).
+- **ROADMAP section 5 — the v1 definition of done, verified
+  item by item (2026-11-29).**
+  1. "Every slice M-00…M-09 is banked to `main` with remote
+     verification (fetch + diff before, explicit refspec,
+     `ls-remote` after)." — **Met** for M-00…M-08 at the hashes
+     below (each banked under this discipline in its own slice);
+     M-09 banks with this entry under the same discipline, its
+     hash and `ls-remote` line in the slice's banking report.
+     M-00 `f06e5f06b1cfc645db3da0cb52b2e882221f3c24`;
+     M-01 `98383d82bf9c6e124ce9ce6e010b710f8a715494`;
+     M-02 `156b46c20e7bfe1af57da869ef6ef87e7919b21c`;
+     M-03 `394f15aaca001c9751da73536cdaa6d18e8e029a`;
+     M-04 `cd06c255dc0f658218bbf671f775684f98f25ad9`;
+     M-05 `16d6e57a5ae721cc3fd4e1f0e630b90d09c63cea`;
+     M-06 `7b4fbd3253ea3d062cb58752725c71ac5659eca5`
+     (plus the section 2.1 amendment
+     `8a2de5a5ff12f980fe809227acf519d5abaff08a`);
+     M-07 `4d54436e5147c21dac458923a2d473c0117148f6`;
+     M-08 `67a23e29aa2bbda4c36f7a62c8313907447b74c6` +
+     live fixes `9e9cacd6ff9a373d0d08f4e914faf8bb87e1035a`.
+  2. "The full test suite is green on the final tree in one
+     run." — **Met**: 107 passed, one run, this slice (above).
+  3. "Every slice proof above has been run for real, on the
+     device, against real endpoints — no mock anywhere in the
+     chain." — **Met**: each slice's proof is recorded in its
+     entry above with real endpoints and verbatim evidence
+     (M-02/M-03/M-04 planted-fact proofs, M-05's 300-message
+     no-compaction proof, M-06's live Bifröst hit, M-07's
+     failure-injection + drain proofs, M-08's three exchanges,
+     M-09's walkthrough above). The only fixture in the chain is
+     M-06's HTTP-layer fixture server for the contract battery,
+     which speaks the live wire format and is named as a fixture
+     in its entry; the live proof beside it used the real
+     service.
+  4. "Védís's instance has passed the three-exchange proof
+     (M-08) — or integration stands as a named, diagnosed open
+     item with her instance untouched and startable." — **Met
+     by the proof**: the three exchanges passed through her
+     running instance via the proxy road (M-08 entry); her
+     instance was stopped again as found, flip OFF, tree
+     unmodified.
+  5. "Tier B's state is stated in one honest sentence: what is
+     wired live, what is door-only, and why." — **Met**: Tier B
+     is wired LIVE — the adapter reads the real Bifröst service
+     through its genuine read-only HTTP path (GET-only, scoped
+     read-only token sourced from a machine-local env file) and
+     its hits fuse as the third retrieval signal; nothing is
+     door-only, because the M-06 discovery found that read-only
+     path (M-06 entry; CONFIGURATION.md sections 2 and 7).
+  6. "`README.md` was never modified by this campaign; the
+     Jarl's seed papers are byte-identical to how they were
+     found." — **Met**: `README.md` sha256
+     `e786c9ac2d2da688ab161001e5993a0ac093c58b70e3b475c3d50474f794f1a7`
+     and the charter `HERMES_ROUTER_AND_TIERED_MEMORY_DESIGN.md`
+     sha256
+     `dbaf925f183e292ccdadf8c4f956e8b0f191541c0b0bf71a23331b7cb13868bc`,
+     re-verified from disk at this slice's start, and this
+     slice's diff touches only `docs/`.
+  7. "Her instance and every proof process are stopped; the
+     machines are left as they were found, plus Minni's code,
+     config, and data." — **Met**: her instance stands as M-08
+     left it (stopped, flip OFF); this slice's Ollama window was
+     closed and verified (:11435 closed, system :11434 serve
+     answering, untouched); the walkthrough scratch lives in
+     `/tmp`, outside every standing tree.
+- **Honest residuals (already recorded; restated at close, not
+  new).** Light-tier decode speed on this card: ~4.3 tok/s warm
+  for the E4B under partial offload on the shared 6 GiB 2060 —
+  chores are async by design, and conversational turns on the
+  light tier are correspondingly slow (section 2.1; M-08's SSE
+  heartbeat exists because of it). Merged-final verbosity: the
+  staged-merge final summary can enumerate before it compresses
+  (M-05), and one drain-proof final omitted one minor fact while
+  preserving all decisions verbatim (M-07) — faithfulness of
+  decisions is proven; compression quality is the known soft
+  spot. The stdlib retrieval floor: warm fused search at 10k
+  chunks is ~642 ms, the element-wise float floor of a
+  stdlib-only core; at realistic store sizes it is tens of ms
+  (M-07).
+- **Campaign lessons (durable).**
+  - Failure injection found what happy-path proofs could not:
+    every charter failure mode (heavy down, light down,
+    embeddings down, contention) behaved as designed only
+    because it was *injected*, not imagined (M-07).
+  - Live integration is a different test from a green battery:
+    both M-08 defects — the thread-bound store connection and
+    the 16k baked `num_ctx` — appeared only when a real host
+    drove real turns, and both are now regression-tested.
+  - Comparator and fixture discipline: judge a summary against
+    the planted text verbatim, and a fixture by whether it
+    speaks the real wire format (M-02's capitalisation near-miss;
+    M-06's HTTP-layer fixture).
+  - Perf claims need a measured store, not a plausible one: the
+    895 ms retrieval cost was invisible until a 10k-chunk store
+    existed, and the fix (stamp-keyed vector cache) was verified
+    against the same store (M-07).
+  - Documentation is a gate, not a garnish: the close proof is a
+    reader-shaped walkthrough — an instance configured from the
+    document alone, driven end-to-end — and it passed with no
+    gaps because the earlier slices wrote their decisions down
+    as they made them.
