@@ -52,6 +52,13 @@ installed copies live in her instance root under `minni/`.
 
 ## Serving window (in order)
 
+0. Light-tier context variant (once, in the user store): the
+   base `gemma4-e4b-heretic` registration bakes `num_ctx 16384`,
+   too small for her identity view, so register the same-weights
+   variant: a Modelfile with `FROM gemma4-e4b-heretic` and
+   `PARAMETER num_ctx 65536`, then
+   `OLLAMA_HOST=127.0.0.1:11435 ollama create gemma4-e4b-heretic-64k -f <Modelfile>`
+   (her `minni.toml` names the variant and explains why).
 1. User Ollama serve (light tier), plain process:
    `OLLAMA_MODELS=/home/volmarr/.ollama/models OLLAMA_HOST=127.0.0.1:11435 OLLAMA_CONTEXT_LENGTH=65536 ollama serve`
    (detached; stop with `pkill -f 'ollama serv[e]'` — bracket

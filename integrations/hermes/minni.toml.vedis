@@ -7,7 +7,14 @@
 # ROADMAP 2.1 as amended by the Jarl's order 2026-11-29:
 # gemma4-e4b-heretic on the user-level Ollama serve, port 11435.
 endpoint = "http://127.0.0.1:11435/v1"
-model = "gemma4-e4b-heretic"
+# Serving variant of the SAME weights (same blob as
+# gemma4-e4b-heretic): the base registration bakes num_ctx 16384,
+# which cannot hold her ~25k-token identity view, model
+# parameters override the serve's context env, and the /v1
+# endpoint ignores per-request options -- so a variant
+# registration with num_ctx 65536 is the serving road
+# (ollama create gemma4-e4b-heretic-64k; see INSTALL.md).
+model = "gemma4-e4b-heretic-64k"
 
 [tiers.heavy]
 # Her existing Gufo provider on purpleraider (a black box: the

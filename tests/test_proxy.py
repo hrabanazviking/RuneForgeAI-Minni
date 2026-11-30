@@ -236,5 +236,27 @@ def test_http_surface(tmp_path, backend, core):
                 timeout=10) as resp:
             status = json.loads(resp.read().decode("utf-8"))
         assert status["tiers"]["light"]["model"] == "fake-light"
+        # A full chat through the threaded HTTP server: the store
+        # is used from a worker thread (regression: sqlite thread
+        # affinity must not bite a threaded host).
+        payload = json.dumps({
+            "model": "fake-heavy",
+            "messages": [{"role": "system", "content": BIG_SYSTEM},
+                         {"role": "user",
+                          "content": "hello, how are you today?"}]
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=payload, method="POST",
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=30) as resp:
+            chat = json.loads(resp.read().decode("utf-8"))
+        assert chat["choices"][0]["message"]["content"].startswith(
+            "Light reply")
+        with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/minni/status",
+                timeout=10) as resp:
+            status = json.loads(resp.read().decode("utf-8"))
+        assert status["turns_recorded"] == 1
     finally:
         server.shutdown()

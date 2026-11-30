@@ -390,3 +390,18 @@ slices themselves decided.
   auxiliary passthrough, the cross-conversation digest carrying
   a planted decision verbatim, and the HTTP surface. Full suite
   after M-08: see the campaign record for the count.
+- **Two live fixes from the M-08 proof window (bug law).**
+  (1) The store's sqlite connection was thread-bound while the
+  proxy serves from worker threads (`sqlite3.ProgrammingError`
+  on the first live turn): `Store` now connects with
+  `check_same_thread=False` — its write lock already serializes
+  writers — with a regression test that drives a full chat
+  through the threaded HTTP server. (2) The base
+  `gemma4-e4b-heretic` registration bakes `num_ctx 16384`, too
+  small for her ~25k-token identity view; model parameters
+  override the serve's context env and Ollama's `/v1` endpoint
+  ignores per-request `options`, so the light tier is served by
+  a variant registration, `gemma4-e4b-heretic-64k` — the same
+  weights blob with `num_ctx 65536` (verified live: runner at
+  `-c 65536`, 4,220 MiB VRAM of 6,144). Her `minni.toml` names
+  the variant and says why, in the open.
