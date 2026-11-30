@@ -16,11 +16,15 @@
 # API under /v1; Gufo likewise. The light tier never sees tools.
 
 [tiers.light]
-# Light tier: conversation + memory chores. Default (ROADMAP 2.1):
-# gemma4viking4b (~4B) on the user-level Ollama serve, port 11435.
-# Documented fallback: phi3:mini on the system Ollama, port 11434.
+# Light tier: conversation + memory chores. Default (ROADMAP 2.1,
+# as refined by the Jarl's order 2026-11-29): gemma4-e4b-heretic —
+# the gemma-4-E4B-it-ultra-uncensored-heretic GGUF at Q4_K_M,
+# registered in the user Ollama store — on the user-level Ollama
+# serve, port 11435. Documented fallback: gemma4viking4b on the
+# same serve (surface fallback use in the routing log, never
+# silently).
 endpoint = "http://127.0.0.1:11435/v1"
-model = "gemma4viking4b"
+model = "gemma4-e4b-heretic"
 
 [tiers.heavy]
 # Heavy tier: thinking and building. Default: the Gufo-served
