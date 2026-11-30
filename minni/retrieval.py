@@ -279,6 +279,44 @@ class Retriever:
                                chunk_message_text(msg), report)
         return report
 
+    def index_messages(self, conversation_id: int,
+                       messages: Sequence[Message],
+                       report: Optional[IndexReport] = None
+                       ) -> IndexReport:
+        """Index only the given messages and embed only their chunks.
+
+        The per-turn indexing chore (M-05 write-back): re-indexing
+        the whole store on every turn would make indexing quadratic
+        in conversation length, so a turn indexes exactly the
+        exchange it wrote. Embedding failures are reported, never
+        raised — indexing is a chore, not the turn.
+        """
+        report = report or IndexReport()
+        new_chunks = []
+        for msg in messages:
+            before = {c.id for c in self.store.list_chunks(
+                conversation_id)}
+            self._index_source("message", msg.id, conversation_id,
+                               chunk_message_text(msg), report)
+            new_chunks.extend(
+                c for c in self.store.list_chunks(conversation_id)
+                if c.id not in before)
+        model = self.config.embeddings.model
+        for i in range(0, len(new_chunks), EMBED_BATCH):
+            batch = new_chunks[i:i + EMBED_BATCH]
+            try:
+                vectors = self.embed_client.embed(
+                    [c.text for c in batch])
+            except ClientError as exc:
+                report.embedding_errors.append(str(exc))
+                logger.warning("per-turn embedding chore failed: %s",
+                               exc)
+                break
+            for chunk, vector in zip(batch, vectors):
+                self.store.set_embedding(chunk.id, model, vector)
+                report.embeddings_written += 1
+        return report
+
     def index_summaries(self, conversation_id: Optional[int] = None,
                         report: Optional[IndexReport] = None
                         ) -> IndexReport:

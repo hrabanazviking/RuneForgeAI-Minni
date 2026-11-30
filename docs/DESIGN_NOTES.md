@@ -171,3 +171,59 @@ slices themselves decided.
   `gemma4viking4b` classifier returned HEAVY (rule `classifier`,
   latency 11,222.4 ms including the cold load). Routing log dump
   recorded verbatim in the campaign report.
+
+## M-05 — Context assembly and the host API
+
+- **Assembly order and labels.** The view is identity (host
+  passthrough, Minni never owns it) -> Tier S working state ->
+  living summary -> log tail -> fused retrieval block, each block
+  rendered with a header naming its tier of origin. Trimming under
+  a budget removes oldest log-tail lines only; summary, working
+  state, identity, and retrieval are never trimmed, the store is
+  never touched, and if the untrimmable blocks alone exceed the
+  budget the view reports `over_budget` honestly instead of
+  silently dropping protected blocks.
+- **Two distinct budget numbers.** The router's history guard asks
+  whether the light model could hold the *whole* history
+  (untrimmed estimate vs `router.light_context_budget_tokens`);
+  the view budget asks how much of it *this turn's view* carries.
+  `Host.take_turn` therefore accepts a per-turn `budget_tokens`
+  override, distinct from the guard threshold. Light decisions
+  serve the trimmed view; heavy decisions serve the untrimmed
+  view with its token count reported.
+- **Write-back indexing is per-turn.** `record_turn` indexes only
+  the exchange it wrote (`Retriever.index_messages`, M-03 module,
+  added here): re-indexing the whole store per turn would make
+  indexing quadratic in conversation length.
+- **BUG FIXED (chores, found by this slice's proof): final
+  summaries over long logs.** The M-02 engine fed the whole log
+  into one final prompt. The 300-message proof exposed three
+  successive failure modes, each fixed with regression tests:
+  (1) the whole-log prompt overflowed the light model's context
+  and the message-7 decision was lost -> finals are built from
+  the living summaries (which tile the log) plus the tail;
+  (2) joining all living summaries into one merge prompt
+  overflowed again, and merged intermediates balloon when a model
+  enumerates -> merging is staged, batch-bounded
+  (`merge_summary_texts`, 1000-token batches), with a pairwise
+  fold when no batching progress is possible, and a merge prompt
+  that instructs compression of repeated entries;
+  (3) a merged prior handed to a final generative call was
+  treated as background and dropped -> with the log fully covered
+  by living summaries, the merged text IS the final summary; an
+  unsummarized tail is summarised alone and merged in. The
+  written span still covers the whole log.
+- **Proof (real endpoints, 2026-11-29).** 300 messages (150
+  exchanges) driven through the host API, planted decision at
+  message 7 ("The blue anvil is stored in the east shed."),
+  view budget 900 tokens against a 24,000-token history guard.
+  Pass on all four checks: store holds all 300 verbatim
+  (sha256 7fc2eabfd408813e57f7d5b6f65168a4aae2ab92d1d28244e4b9e99a541b56cb,
+  unchanged after close); all 150 assembled views fit the budget
+  (max exactly 900); a late turn's retrieval block surfaces the
+  message-7 chunk as its top hit; after close, a new
+  conversation's wakeup digest contains the final summary
+  carrying the planted decision verbatim. One quality note: the
+  merged final summary is verbose (it enumerates the recurring
+  notes to ~102 before compressing) — faithful, but a future
+  chores pass could compress harder.

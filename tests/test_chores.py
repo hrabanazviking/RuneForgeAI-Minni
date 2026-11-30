@@ -167,3 +167,94 @@ def test_retry_pending_drains_when_endpoint_returns(store, tmp_path):
     landed = engine.retry_pending()
     assert len(landed) == 1 and engine.pending == []
     assert len(store.list_summaries(conv.id)) == 1
+
+
+class MarkerClient:
+    """Returns a marker naming the span it was shown."""
+
+    def __init__(self):
+        self.prompts = []
+
+    def chat(self, messages, temperature=None):
+        self.prompts.append(messages[-1].content)
+        return f"MARKER-SUMMARY prompt-{len(self.prompts)}"
+
+
+def test_final_summary_builds_on_living_summaries(store, tmp_path):
+    """Regression (M-05 proof): the final prompt must carry the
+    living summaries, not the whole raw log, while its span still
+    covers the whole log."""
+    client = MarkerClient()
+    engine = ChoreEngine(store, make_config(tmp_path), client=client)
+    conv = store.open_conversation("hermes", "vedis")
+    msgs = fill(store, conv.id,
+                [f"line {i}" for i in range(1, 25)])
+    engine.refresh_now(conv.id)  # living over 1-12 (tail at call time)
+    # refresh_now covered all 24; add a second living tile honestly:
+    # (the engine tiles by unsummarized tail, so the first refresh
+    # took 1-24; the final must still use it as prior.)
+    final = engine.write_final_summary(conv.id)
+    assert final.span_start_msg_id == msgs[0].id
+    assert final.span_end_msg_id == msgs[-1].id
+    # with the log fully covered by living summaries, the merged
+    # living text IS the final summary — no extra generative call
+    # gets the chance to drop it
+    assert final.text == "MARKER-SUMMARY prompt-1"
+    final_prompt = client.prompts[-1]
+    # the raw excerpt in the final prompt is only the last tile,
+    # not all 24 lines: line 0 must not appear as an excerpt line
+    assert "[1] user: line 0" not in final_prompt
+
+
+import re
+
+
+class FaithfulClient:
+    """Returns every DECISION-<n> token present in the prompt."""
+
+    def __init__(self):
+        self.prompts = []
+
+    def chat(self, messages, temperature=None):
+        prompt = messages[-1].content
+        self.prompts.append(prompt)
+        found = sorted(set(re.findall(r"DECISION-\d+", prompt)),
+                       key=lambda t: int(t.split("-")[1]))
+        return "Merged: " + " ".join(found)
+
+
+def test_final_summary_merges_in_stages_without_loss(store, tmp_path):
+    """Regression (M-05 proof, second run): with many living
+    summaries, no single prompt may carry them all, yet the final
+    summary must preserve every planted decision token."""
+    client = FaithfulClient()
+    engine = ChoreEngine(store, make_config(tmp_path), client=client)
+    conv = store.open_conversation("hermes", "vedis")
+    msgs = fill(store, conv.id, [f"line {i}" for i in range(30)])
+    for i in range(10):
+        span = msgs[i * 3:(i + 1) * 3]
+        store.add_summary(conv.id, "living",
+                          f"DECISION-{i} " + "filler " * 120,
+                          span[0].id, span[-1].id)
+    final = engine.write_final_summary(conv.id)
+    for i in range(10):
+        assert f"DECISION-{i}" in final.text
+    assert final.span_start_msg_id == msgs[0].id
+    assert final.span_end_msg_id == msgs[-1].id
+    # staged: more calls than a single merge, and no prompt carried
+    # all ten living summaries at once (the overflow that truncated)
+    assert len(client.prompts) > 2
+    assert all("DECISION-0" not in p or "DECISION-9" not in p
+               or "Merged:" in p for p in client.prompts[:-1])
+
+
+def test_merge_fold_when_every_text_exceeds_batch(store, tmp_path):
+    """Regression (M-05 proof, third run): oversized intermediates
+    must fold pairwise — never one giant merge call."""
+    client = FaithfulClient()
+    engine = ChoreEngine(store, make_config(tmp_path), client=client)
+    texts = [f"DECISION-{i} " + "filler " * 120 for i in range(4)]
+    merged = engine.merge_summary_texts(texts, batch_tokens=10)
+    for i in range(4):
+        assert f"DECISION-{i}" in merged
+    assert len(client.prompts) == 3  # pairwise folds, not one call

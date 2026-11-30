@@ -145,24 +145,81 @@ class ChoreEngine:
         return bool(tail) and should_refresh(
             len(tail), tail_tokens(tail), self.config.chores)
 
+    # -- staged merging (final summaries over long logs) -------------
+
+    def _merge_batch(self, texts: list[str]) -> str:
+        """One merge call: many summary texts -> one faithful text."""
+        assert self.client is not None
+        joined = (chr(10) * 2).join(
+            f"--- summary {i + 1} of {len(texts)} ---{chr(10)}{t}"
+            for i, t in enumerate(texts))
+        prompt = (
+            "Merge the summaries below, which cover consecutive "
+            "parts of one conversation, into a single faithful "
+            "summary of the whole. Preserve every decision, name, "
+            "date, and concrete fact EXACTLY as written. Compress "
+            "repetition: when many entries repeat the same fact "
+            "with only a counter or index changed, state the fact "
+            "once and note that it recurred." + chr(10) * 2 + joined + chr(10) * 2
+            + "Merged summary (decisions first, then open threads, "
+            "then facts; names, dates and decisions verbatim):")
+        try:
+            text = self.client.chat(
+                [ChatMessage("system", SUMMARY_SYSTEM_PROMPT),
+                 ChatMessage("user", prompt)], temperature=0.0)
+        except ClientError as exc:
+            raise ChoreError(f"summary merge failed: {exc}") from exc
+        text = text.strip()
+        if not text:
+            raise ChoreError("summary merge returned empty text")
+        return text
+
+    def merge_summary_texts(self, texts: list[str],
+                            batch_tokens: int = 1000) -> str:
+        """Merge summary texts in stages, batch-bounded per call.
+
+        A final summary over a long log cannot be built by joining
+        every living summary into one prompt: at 25 summaries the
+        joined prompt overflowed the light model's context and the
+        earliest decisions were silently truncated away (M-05
+        proof, second run). Merging in batches of at most
+        ``batch_tokens`` estimated tokens, then merging the merges,
+        keeps every call small enough to be faithful.
+        """
+        level = list(texts)
+        while len(level) > 1:
+            batches: list[list[str]] = []
+            current: list[str] = []
+            current_tokens = 0
+            for text in level:
+                tokens = estimate_tokens(text)
+                if current and current_tokens + tokens > batch_tokens:
+                    batches.append(current)
+                    current, current_tokens = [], 0
+                current.append(text)
+                current_tokens += tokens
+            if current:
+                batches.append(current)
+            if len(batches) == len(level):
+                # No batching progress (every text alone exceeds
+                # the batch bound — merged intermediates can
+                # balloon when a model enumerates). Fold pairwise
+                # instead of merging everything in one call: that
+                # one call overflowed the light model context in
+                # the M-05 proof and spiralled past the timeout.
+                folded = level[0]
+                for nxt in level[1:]:
+                    folded = self._merge_batch([folded, nxt])
+                return folded
+            level = [self._merge_batch(batch) if len(batch) > 1
+                     else batch[0] for batch in batches]
+        return level[0]
+
     # -- the chore itself --------------------------------------------
 
-    def _run_summary(self, conversation_id: int,
-                     messages: list[Message], kind: str) -> Summary:
-        """Call the light model and write one span-linked summary.
-
-        Raises ChoreError on any failure; nothing is written unless
-        the model returned non-empty text, so a failed chore can
-        never leave a partial summary behind.
-        """
-        if not messages:
-            raise ChoreError("cannot summarise an empty span")
-        prior = None
-        if kind == "living":
-            earlier = self.store.list_summaries(conversation_id,
-                                                kind="living")
-            if earlier:
-                prior = earlier[-1].text
+    def _call_summary(self, messages: list[Message], kind: str,
+                      prior: Optional[str]) -> str:
+        """One summary call; returns the text or raises ChoreError."""
         prompt = build_summary_prompt(messages, kind, prior)
         assert self.client is not None
         try:
@@ -174,6 +231,56 @@ class ChoreEngine:
         text = text.strip()
         if not text:
             raise ChoreError("summary chore returned empty text")
+        return text
+
+    def _run_summary(self, conversation_id: int,
+                     messages: list[Message], kind: str) -> Summary:
+        """Write one span-linked summary over the given span.
+
+        Raises ChoreError on any failure; nothing is written unless
+        the full text exists, so a failed chore can never leave a
+        partial summary behind.
+
+        Final summaries over a long log are built from the living
+        summaries, never by re-feeding the whole log: one giant
+        prompt overflows the light model's context, and a merged
+        prior handed to a final generative call is treated as
+        background and dropped (both proven by the M-05
+        no-compaction proof). So: the living summaries are merged
+        in stages (see merge_summary_texts); an unsummarized tail
+        is summarised on its own and merged in; with no tail, the
+        merged text IS the final summary. The written span still
+        covers the whole log.
+        """
+        if not messages:
+            raise ChoreError("cannot summarise an empty span")
+        if kind == "final":
+            living = self.store.list_summaries(conversation_id,
+                                               kind="living")
+            if living:
+                covered = 0
+                for item in living:
+                    end = self.store.get_message(item.span_end_msg_id)
+                    covered = max(covered, end.seq)
+                tail = [m for m in messages if m.seq > covered]
+                merged = self.merge_summary_texts(
+                    [item.text for item in living])
+                if tail:
+                    tail_text = self._call_summary(tail, "final", None)
+                    text = self._merge_batch([merged, tail_text])
+                else:
+                    text = merged
+                return self.store.add_summary(
+                    conversation_id, kind, text, messages[0].id,
+                    messages[-1].id,
+                    model_name=self.config.light.model)
+        prior = None
+        if kind == "living":
+            earlier = self.store.list_summaries(conversation_id,
+                                                kind="living")
+            if earlier:
+                prior = earlier[-1].text
+        text = self._call_summary(messages, kind, prior)
         return self.store.add_summary(
             conversation_id, kind, text, messages[0].id,
             messages[-1].id, model_name=self.config.light.model)

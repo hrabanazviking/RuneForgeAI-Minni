@@ -25,7 +25,7 @@ def make_config(tmp_path, **router_kw):
                     classifier_enabled=True, grey_zone_default="light")
     defaults.update(router_kw)
     return Config(
-        light=TierConfig("http://127.0.0.1:9/v1", "gemma4viking4b"),
+        light=TierConfig("http://127.0.0.1:9/v1", "light-model"),
         heavy=TierConfig("http://127.0.0.1:9/v1", "heavy-model"),
         embeddings=EmbeddingsConfig("http://127.0.0.1:9/v1",
                                     "nomic-embed-text"),
