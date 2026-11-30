@@ -341,3 +341,52 @@ slices themselves decided.
   code defect: the drain proof's merged final summary omitted one
   minor fact ("Bring the ledger on Friday") while preserving all
   decisions verbatim — the M-05 merged-final note stands.
+
+## M-08 — First consumer: Vedis's Hermes instance (proxy road)
+
+- **Ladder decision (from the guides in her checkout).** The
+  MemoryProvider ABC covers recall/write-back only; model-provider
+  plugins register endpoints; context engines shape context. None
+  can select the serving model per turn, so road 1 cannot carry
+  routing. Road 2 taken: `minni/proxy.py`, an OpenAI-compatible
+  proxy she points at as her single `custom` provider. Road 3
+  (patching her checkout) not needed; her tree is unmodified and
+  no core file was touched.
+- **Proxy design.** Main-turn detection by system-prompt
+  fingerprint (auxiliary Hermes calls pass through to the heavy
+  backend unrecorded). New turns go through `Host.take_turn`
+  (identity passthrough; the wake-up digest is appended on a
+  conversation's first turn) and `Host.record_turn`; tools are
+  forwarded only on heavy turns; agent-loop continuations stay
+  on the opening tier; a fresh session's first message closes
+  the previous conversation (final Tier M summary) and opens a
+  new one, and `POST /minni/close` closes explicitly. Streaming
+  is relayed chunk-by-chunk with the model name rewritten to the
+  host's configured model, plus an SSE comment heartbeat every
+  20 s of backend silence (the light tier's prompt eval over her
+  ~25k-token identity prompt is slow; the heartbeat keeps the
+  host's stale-stream watch from killing a living turn).
+- **Her configuration.** Light `gemma4-e4b-heretic` (ROADMAP 2.1
+  as amended; the ROADMAP M-08 text's `gemma4viking4b` name is
+  corrected by cross-reference), heavy her Gufo provider,
+  embeddings the system Ollama. The router history guard is
+  49152 for her instance: her identity prompt alone measures
+  ~25k real tokens (baseline API call: in=25047), so the default
+  24000 would pin every turn heavy on identity size alone; the
+  guard remains for genuinely long histories, and the user
+  Ollama serve is started with `OLLAMA_CONTEXT_LENGTH=65536`.
+  Tier B is OPEN for her instance (same env-file road as M-06).
+- **Enable/disable is a config flip** (`integrations/hermes/
+  minni-flip.sh`): one `base_url` line between the proxy and her
+  direct Gufo endpoint; `off` restores the pre-Minni value
+  exactly. The proxy runs as a plain process during serving
+  windows only. At rest the flip is OFF (her startability never
+  depends on a proxy that is not running); enabling is: start
+  the Ollama window, start the proxy, flip on.
+- **Battery.** `tests/test_proxy.py` (7 tests) runs the proxy
+  against real loopback HTTP backends: light default routing +
+  write-back, cognitive-load escalation, tools stripped on
+  light / forwarded on heavy, streaming relay + recording,
+  auxiliary passthrough, the cross-conversation digest carrying
+  a planted decision verbatim, and the HTTP surface. Full suite
+  after M-08: see the campaign record for the count.

@@ -1,0 +1,55 @@
+# Minni — per-instance configuration for Vedis Ljosvefja's Hermes
+# instance (M-08). Installed copy lives at
+#   ~/.hermes_Vedis_Ljosvefja/minni/minni.toml
+# Every endpoint/model/threshold comes from this file (config law).
+
+[tiers.light]
+# ROADMAP 2.1 as amended by the Jarl's order 2026-11-29:
+# gemma4-e4b-heretic on the user-level Ollama serve, port 11435.
+endpoint = "http://127.0.0.1:11435/v1"
+model = "gemma4-e4b-heretic"
+
+[tiers.heavy]
+# Her existing Gufo provider on purpleraider (a black box: the
+# endpoint is used, Gufo itself is never touched).
+endpoint = "http://100.77.167.10:11445/v1"
+model = "gemma-4-26B-A4B-it-heretic.Q8_0"
+
+[embeddings]
+endpoint = "http://100.67.240.22:11434/v1"
+model = "nomic-embed-text"
+
+[store]
+path = "/home/volmarr/.hermes_Vedis_Ljosvefja/minni/minni.db"
+
+[chores]
+refresh_every_messages = 12
+refresh_tail_tokens = 6000
+wakeup_digest_count = 5
+
+[retrieval]
+per_signal_depth = 50
+rrf_k = 60
+fused_chunks = 8
+fused_summaries = 3
+
+[router]
+# Her identity prompt (SOUL + Hermes instructions) measures
+# ~25k real tokens, so the history guard is sized to her real
+# view: the light model (Gemma 4 E4B, 128k window; the user
+# Ollama serve is started with a 65536 context) must not be
+# pushed heavy by the identity alone -- the guard exists for
+# genuinely long histories. Grey-zone defaults as ROADMAP 2.
+light_context_budget_tokens = 49152
+grey_zone_low = 0.35
+grey_zone_high = 0.65
+classifier_enabled = true
+grey_zone_default = "light"
+
+[tierb]
+# Tier B door OPEN for this instance (M-08 choice): same machine,
+# same env-file road as the M-06 live wiring. Read-only by
+# construction; the token lives only in the env file.
+enabled = true
+env_file = "/home/volmarr/.config/sillytavern-forge/second-brain.env"
+result_depth = 50
