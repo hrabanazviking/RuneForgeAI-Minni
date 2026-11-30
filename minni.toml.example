@@ -1,0 +1,75 @@
+# Minni — per-instance configuration (example)
+#
+# Copy this file to minni.toml and adjust. EVERY endpoint, model name,
+# and threshold in Minni comes from a file like this one (or the
+# MINNI_* environment overrides documented in minni/config.py).
+# Nothing is hardcoded: a missing or malformed config is a clear
+# error, never a silently invented endpoint.
+#
+# The values below are the ROADMAP section 2 defaults, inventoried
+# live on purplelongship on 2026-11-29. They are examples for this
+# house's first instance — change them freely; that is what the file
+# is for.
+
+# --- Serving tiers ---------------------------------------------------
+# OpenAI-compatible endpoints. Ollama serves its OpenAI-compatible
+# API under /v1; Gufo likewise. The light tier never sees tools.
+
+[tiers.light]
+# Light tier: conversation + memory chores. Default (ROADMAP 2.1):
+# gemma4viking4b (~4B) on the user-level Ollama serve, port 11435.
+# Documented fallback: phi3:mini on the system Ollama, port 11434.
+endpoint = "http://127.0.0.1:11435/v1"
+model = "gemma4viking4b"
+
+[tiers.heavy]
+# Heavy tier: thinking and building. Default: the Gufo-served
+# gemma-4-26B-A4B-it-heretic.Q8_0 on purpleraider, port 11445.
+endpoint = "http://100.77.167.10:11445/v1"
+model = "gemma-4-26B-A4B-it-heretic.Q8_0"
+
+# --- Embeddings ------------------------------------------------------
+
+[embeddings]
+# Default: nomic-embed-text on the system Ollama (tailnet), port 11434.
+endpoint = "http://100.67.240.22:11434/v1"
+model = "nomic-embed-text"
+
+# --- Store -----------------------------------------------------------
+
+[store]
+# One SQLite database file per instance (WAL mode). Relative paths
+# resolve from the process working directory.
+path = "minni.db"
+
+# --- Memory chores (ROADMAP 2.2) -------------------------------------
+
+[chores]
+# Refresh the living summary when EITHER trigger fires first:
+refresh_every_messages = 12   # new messages since the last refresh
+refresh_tail_tokens = 6000    # estimated unsummarized tail tokens
+# How many most-recent final (Tier M) summaries the wake-up digest
+# served to a new conversation contains:
+wakeup_digest_count = 5
+
+# --- Retrieval (ROADMAP 2.3) -----------------------------------------
+
+[retrieval]
+per_signal_depth = 50  # candidates each signal contributes pre-fusion
+rrf_k = 60             # reciprocal-rank fusion constant
+fused_chunks = 8       # fused chunks placed in the assembled view
+fused_summaries = 3    # Tier M summaries placed in the assembled view
+
+# --- Router (charter section 3) ---------------------------------------
+
+[router]
+# If the assembled view exceeds this many estimated tokens, the turn
+# goes heavy (the history-length guard).
+light_context_budget_tokens = 24000
+# Cognitive-load grey zone: scores below grey_zone_low resolve light,
+# above grey_zone_high resolve heavy, and inside the band the light
+# model classifies (when enabled) or grey_zone_default applies.
+grey_zone_low = 0.35
+grey_zone_high = 0.65
+classifier_enabled = true
+grey_zone_default = "light"
