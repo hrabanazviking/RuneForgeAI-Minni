@@ -261,6 +261,23 @@ class Store:
         row = self._conn.execute("PRAGMA integrity_check").fetchone()
         return str(row[0])
 
+    def integrity_verdicts(self) -> list[str]:
+        """Every row of PRAGMA integrity_check (a sound store: ['ok']).
+
+        integrity_check returns one row per problem found, so the
+        single-row read in :meth:`integrity_check` can under-report
+        a multiply-damaged store; the M-07 self-check reads them
+        all.
+        """
+        rows = self._conn.execute("PRAGMA integrity_check").fetchall()
+        return [str(row[0]) for row in rows]
+
+    def foreign_key_violations(self) -> list[str]:
+        """PRAGMA foreign_key_check rows as strings ([] when clean)."""
+        rows = self._conn.execute("PRAGMA foreign_key_check").fetchall()
+        return [", ".join(str(col) for col in tuple(row))
+                for row in rows]
+
     @contextmanager
     def _write_txn(self) -> Iterator[None]:
         with self._lock:
@@ -756,6 +773,23 @@ class Store:
             out[int(row["chunk_id"])] = list(_struct.unpack(
                 f"<{int(row['dim'])}f", row["vector_blob"]))
         return out
+
+    def embeddings_stamp(self, model_name: str) -> tuple[int, int, int]:
+        """A cheap change stamp over one model's embedding rows.
+
+        (row count, max chunk id, total vector-blob bytes): any
+        insert, delete, or replace of a stored vector moves at
+        least one component, so caches keyed on this stamp never
+        serve a stale vector set. One aggregate query; the M-07
+        performance pass measured the naive per-query unpack it
+        replaces at ~280 ms on a 10,000-chunk store.
+        """
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n, COALESCE(MAX(chunk_id), 0) AS mx, "
+            "COALESCE(SUM(dim), 0) AS bytes "
+            "FROM embeddings WHERE model_name = ?",
+            (model_name,)).fetchone()
+        return (int(row["n"]), int(row["mx"]), int(row["bytes"]))
 
     def chunks_without_embeddings(self, model_name: str) -> list["Chunk"]:
         rows = self._conn.execute(

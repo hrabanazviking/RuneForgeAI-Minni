@@ -270,6 +270,9 @@ class Retriever:
         else:
             self.tierb = NullTierBAdapter()
         self._summary_cache: dict[int, Summary] = {}
+        self._vector_cache: Optional[
+            tuple[tuple[int, int, int], dict[int, list[float]],
+                  dict[int, float]]] = None
 
     # -- indexing (a chore: between turns, never in the query path) --
 
@@ -327,6 +330,8 @@ class Retriever:
             for chunk, vector in zip(batch, vectors):
                 self.store.set_embedding(chunk.id, model, vector)
                 report.embeddings_written += 1
+        if report.embeddings_written:
+            self._invalidate_vectors()
         return report
 
     def index_summaries(self, conversation_id: Optional[int] = None,
@@ -354,6 +359,9 @@ class Retriever:
                                [text], report)
         return report
 
+    def _invalidate_vectors(self) -> None:
+        self._vector_cache = None
+
     def embed_pending(self, report: Optional[IndexReport] = None
                       ) -> IndexReport:
         """Embed every chunk that lacks a vector for the config model."""
@@ -372,6 +380,8 @@ class Retriever:
             for chunk, vector in zip(batch, vectors):
                 self.store.set_embedding(chunk.id, model, vector)
                 report.embeddings_written += 1
+        if report.embeddings_written:
+            self._invalidate_vectors()
         return report
 
     def index_all(self) -> IndexReport:
@@ -391,6 +401,29 @@ class Retriever:
         correct as the log grows; Minni stores are small by design.
         """
         return self.index_all()
+
+    def _vectors(self) -> tuple[dict[int, list[float]], dict[int, float]]:
+        """Stored vectors + their norms, cached by the store stamp.
+
+        M-07 performance fix: unpacking every float32 blob and
+        recomputing every norm on EVERY query cost ~890 ms of a
+        ~895 ms fused search on a 10,000-chunk store — Minni was
+        the slow part of the turn. The stamp check is one aggregate
+        query; while it is unchanged the unpacked vectors and norms
+        are reused, and any embedding write moves the stamp and
+        forces a refill.
+        """
+        model = self.config.embeddings.model
+        stamp = self.store.embeddings_stamp(model)
+        if self._vector_cache is not None and                 self._vector_cache[0] == stamp:
+            return self._vector_cache[1], self._vector_cache[2]
+        vectors = self.store.get_embeddings(model)
+        norms = {}
+        for cid, vec in vectors.items():
+            nrm = math.sqrt(sum(x * x for x in vec))
+            norms[cid] = 1.0 / nrm if nrm > 0.0 else 0.0
+        self._vector_cache = (stamp, vectors, norms)
+        return vectors, norms
 
     # -- span resolution ------------------------------------------------
 
@@ -440,8 +473,7 @@ class Retriever:
 
         # Signal 2: embeddings (cosine in-process). Down = degraded.
         degraded_reason = ""
-        vectors = self.store.get_embeddings(
-            self.config.embeddings.model)
+        vectors, norms = self._vectors()
         if not vectors:
             degraded_reason = "no embeddings stored for the config model"
         else:
@@ -450,8 +482,12 @@ class Retriever:
             except ClientError as exc:
                 degraded_reason = f"embedding endpoint down: {exc}"
             else:
+                from operator import mul as _mul
+                q_norm = math.sqrt(sum(map(_mul, query_vec, query_vec)))
+                q_recip = 1.0 / q_norm if q_norm > 0.0 else 0.0
                 scored = sorted(
-                    ((cosine(query_vec, vec), cid)
+                    ((sum(map(_mul, query_vec, vec))
+                      * q_recip * norms[cid], cid)
                      for cid, vec in vectors.items()),
                     key=lambda p: (-p[0], p[1]))
                 emb_ids = [cid for score, cid in scored[:depth]

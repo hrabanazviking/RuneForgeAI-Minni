@@ -284,3 +284,60 @@ slices themselves decided.
   upstream score 0.03252247488101533 — the same top hit the
   coordinator's scouting recorded. Fixture battery 13 tests;
   full suite 91 passed.
+
+## M-07 — Hardening and the full-suite wave
+
+- **Export + self-check (the slice's only new surface, both named
+  in its Build text).** `minni/maintenance.py`:
+  `conversation_jsonl` renders one conversation's full log as
+  JSONL (conversation record first, then every message verbatim
+  in seq order); `check_store` runs the integrity self-check —
+  every row of `PRAGMA integrity_check` (the store's original
+  single-row read could under-report a multiply-damaged file; it
+  gained `integrity_verdicts` + `foreign_key_violations`),
+  `foreign_key_check`, per-conversation seq gaplessness, and
+  summary-span validity. Thin CLI: `python -m minni export <id>` /
+  `python -m minni check` (exit 1 on problems). Battery proves the
+  check names a doctored seq gap; the check ran clean over all 13
+  proof stores still on disk (M-01..M-06 + M-07).
+- **Failure battery (tests/test_hardening.py, 9 tests) + real
+  proofs.** Heavy down mid-task: a tool turn and a sticky follow-up
+  both route heavy (never a silent drop to light), the host's heavy
+  call raises ClientError honestly, the task stays open. Light down:
+  turns proceed (12/12 landed), the chore queues with nothing
+  partial written, close refuses honestly (conversation stays
+  open); the real drain proof (user Ollama window,
+  gemma4viking4b) drained the queue on return — living summary
+  span 1-12, final summary carrying the three planted facts
+  verbatim. Embeddings down (real vectors, dead endpoint): FTS-only,
+  `degraded=True`, reason names the endpoint. Contention: two
+  Store instances interleaved + threaded hosts + two real
+  PROCESSES on one file — 200/200 writes, gapless, WAL, integrity
+  ok; busy_timeout 5000 was already set by M-01.
+- **PERF BUG FIXED (retrieval): per-query vector unpack + cosine.**
+  On a 10,000-message store (10,000 chunks, real nomic-embed-text
+  vectors, indexing chore 223 s) a fused search cost mean 895 ms
+  (p95 918): ~281 ms re-unpacking every float32 blob and ~613 ms
+  of pure-Python cosine per query. Fix: the Retriever caches
+  unpacked vectors + reciprocal norms, keyed by a cheap store
+  stamp (`Store.embeddings_stamp`: count / max chunk id /
+  sum(dim)), and invalidates directly on its own embedding writes;
+  scoring uses a C-loop dot product. Regression test: a chunk
+  indexed after a first search is findable by the second (no stale
+  cache). Warm search after the fix: mean 642 ms, p95 720.
+- **Honestly recorded residual.** The remaining ~510 ms at 10k
+  chunks is the element-wise float floor of the stdlib-only core
+  (M-00 law: no runtime dependencies — no numpy in the core).
+  Cost is linear, ~0.05 ms/chunk: at 1,000 chunks scoring is
+  ~44 ms (plus the ~60-110 ms query-embedding call). 10k chunks
+  is 10-100x a realistic Minni store (charter: stores are small
+  by design); if one ever grows that large, the fix is an optional
+  accelerated scorer behind the same Retriever interface — a
+  dependency decision, not taken unilaterally here. Tier S on the
+  same store: set mean 0.030 ms / p95 0.032, get mean 0.009 ms /
+  p95 0.009 (n=2000) — never the slow part of a turn.
+- **Gate.** Full suite green in one run on the device: 100 passed
+  (91 prior + 9 new). One model-faithfulness observation, not a
+  code defect: the drain proof's merged final summary omitted one
+  minor fact ("Bring the ledger on Friday") while preserving all
+  decisions verbatim — the M-05 merged-final note stands.
