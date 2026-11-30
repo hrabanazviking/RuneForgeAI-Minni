@@ -136,3 +136,38 @@ slices themselves decided.
   summary surfaced with span seqs 1-4 resolving into the raw log.
   Fused-query latency (incl. the query embedding call): verbatim
   114.4 ms, paraphrase 93.8 ms, closed-topic 92.0 ms.
+
+## M-04 — The router
+
+- **Precedence is code order.** `Router.route` evaluates the charter
+  section 3.2 chain literally top to bottom — user pin, tools,
+  sticky task, history guard, cognitive load, grey-zone classifier,
+  default light — and the first rule that fires writes the single
+  routing-log row for the turn. The decision's reason string always
+  ends with the conversation's open-task state, so the log row
+  carries the task state the charter requires.
+- **Pin phrases are a small explicit set** (`PIN_PHRASES` in
+  `router.py`): "use the heavy model", "think hard", "keep it
+  light", and kin. A host flag (`pinned_tier`) is the primary road;
+  phrases are the recognised in-message form of the user's word.
+- **Cognitive load is a documented weighted signal set:** code
+  fences and stack traces (0.50), build asks (0.70), debug asks
+  (0.60), plan asks (0.55), analysis asks (0.40), multi-step
+  structure (0.30), message length (0.15/0.25), multiple questions
+  (0.15); capped at 1.0, signal names recorded in the reason.
+- **The grey zone never spends the heavy model.** The classifier is
+  the light-tier client with a strict one-word verdict prompt;
+  verdicts log under rule `classifier` with measured latency. A
+  failed or unparseable verdict falls back to
+  `router.grey_zone_default` and the reason says so; with the
+  classifier disabled the rule is `grey_zone_default` and the
+  reason says the classifier is disabled.
+- **Proof (real store + real light endpoint, 2026-11-29).** The
+  ROADMAP battery: greeting -> light/`default`; "write a Python
+  function..." -> heavy/`cognitive_load`; tool-declared ->
+  heavy/`tools`; pinned -> heavy/`user_pin`; two-word follow-up
+  with a heavy task open -> heavy/`sticky_task`; oversized view ->
+  heavy/`history_guard`; grey-zone explain question -> the real
+  `gemma4viking4b` classifier returned HEAVY (rule `classifier`,
+  latency 11,222.4 ms including the cold load). Routing log dump
+  recorded verbatim in the campaign report.
