@@ -40,3 +40,29 @@ slices themselves decided.
   client (`client`) that later slices and proofs call for real.
 - **The store at M-00** opens SQLite in WAL mode and records a
   schema version; the full versioned schema lands in M-01.
+
+## M-01 — Store core: Tier S and the full log
+
+- **Versioned migrations.** `schema_meta` holds the schema version;
+  `_MIGRATIONS` applies each version's statements in one IMMEDIATE
+  transaction. Schema v1 creates all ROADMAP section 1.1 tables,
+  including the retrieval tables (`chunks`, `chunks_fts` FTS5,
+  `embeddings`) in minimal form ahead of M-03.
+- **Gapless seq.** `append_message` runs in a BEGIN IMMEDIATE
+  transaction and takes `MAX(seq) + 1` under the write lock, so
+  interleaved writers — even two Store instances on one file — can
+  never gap or duplicate a seq (proven in the battery).
+- **Append-only by API.** There is no update or delete path for
+  messages. A closed conversation's log is sealed: appends raise
+  `StoreError`. Summaries validate that both span endpoints are
+  messages of the same conversation.
+- **Scope law.** Tier S reads match exactly one (scope, scope_id):
+  conversation scope never leaks into instance reads. The single
+  bridge is `promote_working`, an explicit copy.
+- **Crash behaviour (proven).** A writer killed with `kill -9`
+  mid-stream left 79 of 200 attempted messages committed, every one
+  verbatim (sha256-checked), seq a gapless prefix, and
+  `PRAGMA integrity_check` = ok.
+- **Tier S latency (measured).** 2,000 writes / 2,000 reads on the
+  device: set mean 0.035 ms (p95 0.047), get mean 0.009 ms
+  (p95 0.010) — far inside the single-digit-ms target.

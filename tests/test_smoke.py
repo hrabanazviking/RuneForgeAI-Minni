@@ -54,4 +54,4 @@ def test_tierb_hit_is_labelled():
 def test_store_opens_in_wal_mode(tmp_path):
     with Store(str(tmp_path / "smoke.db")) as store:
         assert store.journal_mode() == "wal"
-        assert store.schema_version == 0
+        assert store.schema_version == 1
