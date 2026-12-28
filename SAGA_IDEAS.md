@@ -152,3 +152,17 @@ Default branch `main` at [`16bb19104a51`](https://github.com/hrabanazviking/Rune
 4. In tierb.py BifrostTierBAdapter.search, classify malformed hit records and expose only aggregate skipped counts so an apparently empty result distinguishes no matches from decoding failure; compare two mocked responses with identical empty usable output.
 5. In tierb.py DisabledTierBAdapter.search, expose an explicit disabled reason distinct from a working empty result at the adapter contract boundary; test downstream diagnostics without using any endpoint.
 6. In tierb.py _parse_env_file, define whether duplicate names are rejected or last entry wins, with a diagnostic that never prints configured values; verify a fabricated duplicate setting and ordinary comments/whitespace.
+
+## 2026-12-28
+
+Default branch `main` at [`0aa270ccc8a4`](https://github.com/hrabanazviking/RuneForgeAI-Minni/tree/0aa270ccc8a44f7ae01296f1ec643de4bd5e7dba); active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Read-only static source/proposal review at pinned head; cumulative SAGA_IDEAS.md checked; no execution.
+
+1. In minni/proxy.py ProxyCore._stream, classify a producer exception outside ProxyError rather than the unconditional sentinel producing an apparently successful end; mocked iterator raises OSError after one chunk and caller receives partial-error status.
+2. In minni/proxy.py ProxyCore._stream, bound the inter-thread queue and terminate upstream consumption when the emitter disconnects; use a fake fast producer and slow/cancelled emitter and assert bounded queued messages.
+3. In minni/proxy.py ProxyCore._stream, distinguish a legitimate DONE marker from EOF before DONE; a synthetic SSE stream ending after one text delta must not be recorded as completed solely because the iterator stopped.
+4. In minni/proxy.py ProxyCore._stream, expose malformed data-event count or typed terminal diagnostic instead of silently dropping every invalid JSON event; compare heartbeat-only vs valid and malformed event sequences.
+5. In minni/proxy.py ProxyCore._collect, validate that choices is a nonempty list of mappings before selecting the first; synthetic empty array and non-object choices must surface a predictable ProxyError.
+
+Limitations: No tests run, no edits. Limited to inspected files and no padding to ten.
