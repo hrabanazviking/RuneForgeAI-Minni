@@ -166,3 +166,22 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Read-only sta
 5. In minni/proxy.py ProxyCore._collect, validate that choices is a nonempty list of mappings before selecting the first; synthetic empty array and non-object choices must surface a predictable ProxyError.
 
 Limitations: No tests run, no edits. Limited to inspected files and no padding to ten.
+
+## 2026-12-29
+
+Default branch `main` at [`b25a3e9b328f`](https://github.com/hrabanazviking/RuneForgeAI-Minni/tree/b25a3e9b328fb0b0c035860ac573a5f3d5dfbe3f); active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Code: minni/maintenance.py and minni/retrieval.py; cumulative ledger.
+
+1. In minni/maintenance.py conversation_jsonl, offer an iterator of JSONL records so export can stream long histories without retaining all serialized messages; check identical bytes against the existing helper on a synthetic Unicode conversation.
+2. In maintenance.py check_store, report incomplete observations separately from failed invariant checks if a store operation raises; fake one unavailable integrity query and ensure no false OK.
+3. In maintenance.py check_store, capture the audit from one coherent read snapshot if the Store allows it, or explicitly flag changes during observation; test a mocked message append between conversation and summary enumeration.
+4. In maintenance.py StoreCheck, expose typed problem categories alongside human-readable prose to permit a doctor CLI to group findings; check gap and out-of-conversation summary fixtures.
+5. In minni/retrieval.py rrf_fuse, count only the earliest rank of an item per signal; duplicate results from a signal should not multiply its weight; test repeated item in one ranking against an independent hit.
+6. In retrieval.py rrf_fuse, reject negative and noninteger smoothing values before calculating scores to avoid division or undefined ranking; test negative, Boolean and valid zero.
+7. In retrieval.py cosine, scale finite high-magnitude vectors before normalization to avoid overflow corrupting rank; compare collinear vectors with ordinary and large finite components.
+8. In retrieval.py split_text, validate max_chars as a positive integer; reject zero and fractional lengths before splitting and retain the exact-size boundary behavior.
+9. In retrieval.py split_text, add a fixture for a long sentence ending exactly one chunk before the next small sentence, proving no empty chunk or character loss at seams.
+10. In retrieval.py RetrievalResult.metadata, add per-signal candidate count and successful signal status so zero hits distinguish all-empty evidence from no available signal; test a mocked working FTS and absent vector adapter.
+
+Limitations: Static proposal-only review; no tests run. Fewer than ten where additional distinct evidence was insufficient.
