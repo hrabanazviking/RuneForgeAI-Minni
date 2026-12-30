@@ -185,3 +185,44 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Code: minni/m
 10. In retrieval.py RetrievalResult.metadata, add per-signal candidate count and successful signal status so zero hits distinguish all-empty evidence from no available signal; test a mocked working FTS and absent vector adapter.
 
 Limitations: Static proposal-only review; no tests run. Fewer than ten where additional distinct evidence was insufficient.
+
+
+## 2026-12-30
+
+Default branch `main` at [`c337d897513c`](https://github.com/hrabanazviking/RuneForgeAI-Minni/tree/c337d897513c86d7b77abd820343367374a044e9); public, active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Static pinned-source review of minni/retrieval.py; proxy.py; README and cumulative dated SAGA_IDEAS.md compared including December 29. No execution. Second sample: minni/maintenance.py. Compared prior ledger for these symbols.
+
+1. **minni/retrieval.py Retriever.search** — Check embedding vector dimension equality before zip-like map multiplication; reject wrong-shaped query vector with typed degraded result.
+   - Payoff: Prevent silent partial similarity scoring.
+   - Check: Fake query vector shorter than stored vectors.
+2. **minni/retrieval.py Retriever.search** — Treat zero-norm query vector as available-but-uninformative, distinct from endpoint failure.
+   - Payoff: Improve signal diagnosis.
+   - Check: Fake embedding endpoint returning zero vector.
+3. **minni/retrieval.py Retriever.search** — Do not classify Tier B as successfully contributing when search threw; expose attempted/available metadata separately.
+   - Payoff: Truthful retrieval signal receipt.
+   - Check: Faulting adapter and working zero-result adapter.
+4. **minni/retrieval.py Retriever.search** — Cap true Tier B depth even when adapter returns excess results.
+   - Payoff: Bound fusion work for an ordinary adapter bug.
+   - Check: Mock adapter returning depth+1 rows.
+5. **minni/retrieval.py Retriever.search** — Continue fused iteration until Tier B allowance is satisfied as well as local quotas; test intentional early-stop semantics.
+   - Payoff: Avoid losing lower-ranked external candidates merely because local slots filled.
+   - Check: Synthetic list with Tier B key after full local quotas.
+6. **minni/maintenance.py check_store** — Use generator comparison to detect first incorrect message sequence without constructing a second full range list.
+   - Payoff: Reduce temporary memory on very large logs.
+   - Check: Fake long ordered sequence and one gap near end.
+7. **minni/maintenance.py check_store** — Add a summary endpoint cache keyed by message ID during one read snapshot.
+   - Payoff: Avoid repeated lookups for shared boundaries.
+   - Check: Count fake lookup calls for overlapping summaries.
+8. **minni/maintenance.py conversation_jsonl** — Record an optional detached export schema manifest rather than altering raw JSONL message schema.
+   - Payoff: Version the portable format without breaking legacy readers.
+   - Check: Roundtrip same export bytes plus independent manifest.
+9. **minni/maintenance.py StoreCheck.summary_line** — Include separate count of invariant kinds and affected rows as optional diagnostics.
+   - Payoff: Compare severity of multiple gaps versus many repeats.
+   - Check: Toy problems from two distinct invariants.
+10. **minni/maintenance.py conversation_jsonl** — Use strict canonical finite JSON policy for metadata or emit explicit export validation error.
+   - Payoff: Prevent nonportable special numeric tokens.
+   - Check: Synthetic message metadata with NaN and valid finite numeric fields.
+
+Coverage note: Ten qualifying proposals; bounded sample, no execution.
+
