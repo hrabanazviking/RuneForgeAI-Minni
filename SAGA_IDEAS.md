@@ -226,3 +226,28 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: Static pinned
 
 Coverage note: Ten qualifying proposals; bounded sample, no execution.
 
+
+
+## 2026-12-31
+
+Default branch `main` at [`6717b3251662`](https://github.com/hrabanazviking/RuneForgeAI-Minni/tree/6717b3251662737ef8d6c00728dbc14c015196cb); public, active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: bounded pinned-source sample and cumulative idea-ledger comparison. No execution.
+
+1. **minni/maintenance.py check_store** — Report total checked sequence count alongside problem count
+   - Payoff: Makes partial coverage visible
+   - Check: Fixture two conversations, one empty
+2. **minni/retrieval.py RetrievalResult.metadata** — Add explicit retrieval-result schema version
+   - Payoff: Makes additions compatible with existing consumers
+   - Check: Fixture decode old and new metadata
+3. **minni/retrieval.py index_pending** — Record counts per source category rather than aggregate indexing duration alone
+   - Payoff: Helps identify maintenance bottlenecks
+   - Check: Fixture pending message, summary and working-state entries
+4. **minni/proxy.py main** — Validate resolved port syntax and range with explicit operator-facing diagnostic before serving
+   - Payoff: Improves startup errors for environment configuration
+   - Check: Invalid environment port and valid explicit command-line port
+5. **minni/proxy.py serve** — Expose requested versus actual bind port in startup receipt to support dynamic test port
+   - Payoff: Avoids misleading address reporting
+   - Check: Mock server assigned ephemeral port
+
+Coverage note: 5 qualifying public proposals; bounded sample, no code changes or tests executed.
