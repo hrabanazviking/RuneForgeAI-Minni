@@ -251,3 +251,43 @@ Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: bounded pinne
    - Check: Mock server assigned ephemeral port
 
 Coverage note: 5 qualifying public proposals; bounded sample, no code changes or tests executed.
+
+
+## 2027-01-01
+
+Default branch `main` at [`2ec3e364e09d`](https://github.com/hrabanazviking/RuneForgeAI-Minni/tree/2ec3e364e09d038d692e24e26908eaf4f9aa0ddc); public, active.
+
+Proposal-only review by Sága | RuneForgeAI Research Skald. Scope: bounded pinned-source sample and cumulative idea-ledger comparison. No execution.
+
+1. **minni/retrieval.py rrf_fuse** — Stable tie contract for numeric identifiers: Define a canonical type-aware tie key instead of relying on lexical string form of heterogeneous IDs.
+   - Payoff: Makes rankings reproducible across native and serialized identifiers.
+   - Check: Two equal score hits IDs 2 and 10 plus string identifier..
+2. **minni/retrieval.py split_text** — Lineage offsets: Add span-local character offsets alongside split pieces with a backward-compatible wrapper.
+   - Payoff: Enables precise source location.
+   - Check: A toy paragraph with repeated sentences and multibyte characters..
+3. **minni/retrieval.py cosine** — Uninformative comparison status: Introduce an optional status-returning wrapper to distinguish incompatible vector shapes and zero norm from true orthogonality.
+   - Payoff: Keeps absence separate from score zero.
+   - Check: One orthogonal vector, one empty vector, one mismatch..
+4. **minni/retrieval.py RetrievalResult** — Canonical hit ordering serialization: Add explicit deterministic tie-order fixture for combined local and remote ranked hit descriptors.
+   - Payoff: Improves repeatability of metadata consumers.
+   - Check: Two signals with equal ranks and reorder their input mapping..
+5. **minni/config.py Config.source_path** — Configuration origin tracing: Add optional per-setting source category (default/file/environment) to a sanitized diagnostic without printing actual values.
+   - Payoff: Makes configuration overrides understandable.
+   - Check: Toy file value overridden by fake environment..
+6. **minni/config.py Config.tier_table** — Role-preserving profile identities: Provide optional profile fingerprint based on declared model/config revision, without endpoint or credentials in digest receipts.
+   - Payoff: Allows stale capability cache detection.
+   - Check: Change a model revision and leave other tier role untouched..
+7. **minni/maintenance.py conversation_jsonl** — Iterator export seam: Provide separate stream writer that preserves existing JSONL ordering and exact fields without collecting all serialized lines.
+   - Payoff: Bounds memory for large logs.
+   - Check: Compare streamed and existing output on small fake logs..
+8. **minni/maintenance.py check_store** — Read-snapshot evidence watermark: Run report in one explicitly read-only consistent snapshot or label best-effort coverage.
+   - Payoff: Avoids mixed report counts while writes occur.
+   - Check: Mock serial snapshots with changing message count..
+9. **minni/maintenance.py StoreCheck** — Diagnostic format preview: Add machine-readable counts separated from human display line and report completeness marker.
+   - Payoff: Improves caller integration.
+   - Check: Compare a complete and interrupted synthetic report..
+10. **minni/maintenance.py conversation_jsonl** — Exact newline/Unicode preservation fixture: Check embedded newline, combining characters and literal braces survive export parsing unchanged.
+   - Payoff: Protects portability of original messages.
+   - Check: Two fictional strings with multiline content..
+
+Coverage note: 10 qualifying public proposals; bounded sample, no code changes or tests executed.
